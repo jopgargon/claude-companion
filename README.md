@@ -1,42 +1,81 @@
-# Claude Companion for macOS (Apple Silicon & Intel)
+# Claude Companion (Windows & macOS)
 
-Автономная утилита для macOS, которая запускает **Claude.app** и **Claude Code** строго через изолированный туннель (`vless://` Reality / XHTTP / Vision или обычный HTTP/SOCKS5 прокси), не затрагивая остальной интернет на Mac.
+Автономная утилита, которая запускает **Claude Desktop** и **Claude Code** строго внутри изолированного туннеля (`vless://` Xray Reality / XHTTP / Vision или HTTP/SOCKS5), не затрагивая остальной интернет, игры и программы на компьютере.
 
-## Что внутри версии для macOS
-
-- **Встроенное ядро Xray (`vless://`) + HTTP/SOCKS5:** ничего дополнительно ставить не нужно, официальный бинарник `xray` под архитектуру Mac вшивается прямо в `ClaudeCompanion.app`.
-- **Нативный Щит macOS (`pfctl` + `/etc/hosts`):** блокирует прямой выход на домены и IP-подсети Anthropic мимо локального туннеля `127.0.0.1:18080` (включается через стандартное окно пароля / Touch ID).
-- **Установка и обновление `Claude.dmg` через туннель:** сам проверяет новые релизы, скачивает `.dmg` строго через прокси и обновляет `/Applications/Claude.app`.
-- **Защита от запуска из Dock без прокси:** если случайно кликнуть по обычной иконке `Claude` в Dock или Spotlight, компаньон перехватит процесс и перезапустит его внутри туннеля (при этом не трогает рабочие сессии консольного `claude`).
-- **Защищённый браузер в 1 клик:** открывает изолированное окно Chrome / Brave / Edge под тем же IP для входа по magic-link и оплаты подписки.
-- **Иконка в верхней строке меню (Menu Bar):** при закрытии окна сворачивается наверх к часам.
+Готовые сборки под **Windows 10/11** и **macOS (Apple Silicon M1–M4 и Intel)** лежат во вкладке **[Releases](../../releases)** справа!
 
 ---
 
-## Способ 1 — Облачная сборка готового `.dmg` через GitHub Actions (без Мака)
+## Скачать готовую программу
 
-1. Открой **GitHub Desktop** → **File → Add Local Repository...** и выбери эту папку (`claude-companion-mac`).
-2. Нажми **Publish repository** (можно оставить приватным или публичным).
-3. Перейди на страницу репозитория на GitHub во вкладку **Actions** → workflow **Build Claude Companion for macOS** запустится сам.
-4. Через ~2 минуты скачай внизу страницы сборки готовый артефакт:
-   - **`ClaudeCompanion-macOS-AppleSilicon-arm64`** — для всех Mac на чипах **M1 / M2 / M3 / M4**;
-   - **`ClaudeCompanion-macOS-Intel-x64`** — для старых Mac на **Intel**.
+Перейдите в раздел **[Releases](../../releases/latest)** и скачайте файл под свою ОС:
+- **Windows x64:** `ClaudeCompanion-Windows-x64.exe`
+- **macOS (M1 / M2 / M3 / M4):** `ClaudeCompanion-macOS-AppleSilicon-arm64.dmg`
+- **macOS (Intel):** `ClaudeCompanion-macOS-Intel-x64.dmg`
 
-### Как другу открыть скачанный `.dmg` на Mac в первый раз
-Так как сборка не подписана платным корпоративным сертификатом Apple Developer ($99/год), macOS при первом открытии чужого файла из интернета может показать окно Gatekeeper (*«Не удаётся проверить разработчика / Приложение повреждено»*).
+> На **macOS** после копирования `ClaudeCompanion.app` в `/Applications` один раз снимите карантин загрузки в Терминале:
+> ```bash
+> xattr -cr /Applications/ClaudeCompanion.app
+> ```
 
-Достаточно перетащить `ClaudeCompanion.app` в папку **Applications (Программы)** и выполнить в Терминале одну команду снятия карантина загрузки:
+---
 
-```bash
-xattr -cr /Applications/ClaudeCompanion.app
+## Архитектура репозитория (удобно для вайбкодинга и доработок)
+
+Код Windows и macOS **не смешан в спагетти** — каждая платформа лежит в своей собственной чистой папке с отдельными небольшими модулями:
+
+```text
+claude-companion/
+├── windows/                        # Полный автономный проект под Windows 10/11
+│   ├── main.py                     # Точка входа (pywebview EdgeChromium + Single-Instance Mutex)
+│   ├── build_win.ps1               # Локальная сборка .exe в 1 команду (сама качает xray.exe)
+│   ├── ClaudeCompanion.spec        # Конфиг упаковки PyInstaller --onefile
+│   ├── ui/                         # Интерфейс Антропика, анимации, баблы и журнал событий
+│   └── src/claude_companion/
+│       ├── bridge.py               # Связка UI <-> Python и фоновый монитор сна/процессов
+│       ├── tray.py / tray_popup.py # Нативный Win32 трей и кастомное тёмное меню
+│       └── core/
+│           ├── vless_client.py     # Клиент Xray-core (VLESS Reality / XHTTP / Vision)
+│           ├── proxy_server.py     # Локальный асинхронный HTTP/SOCKS5 форвардер
+│           ├── firewall.py         # Щит Windows Firewall (AppContainer + Exe + Claude Code) и hosts
+│           ├── process_guard.py    # Win32 Toolhelp перехват запуска Claude без прокси
+│           ├── claude_code_guard.py# Разделение путей Claude Desktop и Claude Code CLI
+│           ├── installer.py        # Проверка версий и установка офлайн MSIX через туннель
+│           ├── launcher.py         # Запуск с принудительным --proxy-server и env прокси
+│           ├── browser.py          # Изолированный Chrome/Edge без утечек DNS и WebRTC
+│           ├── auth_guard.py       # Перехват ссылок входа из буфера обмена
+│           ├── cleaner.py          # Очистка Device ID и кэшей с сохранением MCP
+│           └── notifier.py         # Центр уведомлений и приоритетных баблов
+│
+├── macos/                          # Полный автономный проект под macOS (arm64 & Intel)
+│   ├── main.py                     # Точка входа (pywebview WebKit/Cocoa + flock)
+│   ├── build_mac.command           # Локальная сборка .app + .dmg двойным кликом на Mac
+│   ├── ClaudeCompanionMac.spec     # Конфиг упаковки macOS .app BUNDLE
+│   ├── ui/                         # Интерфейс Антропика
+│   └── src/claude_companion/
+│       ├── bridge.py               # Связка UI <-> Python под macOS
+│       ├── tray.py                 # Нативная иконка в верхнем Menu Bar (Cocoa NSStatusBar)
+│       └── core/                   # Нативные macOS-модули (pfctl + /etc/hosts, DMG hdiutil, POSIX ps, pbpaste)
+│
+├── RELEASE_NOTES.md                # Описание и памятка, публикуемые автоматически в GitHub Releases
+└── .github/workflows/              # Облачная автосборка Windows (.exe) + macOS (.dmg/.zip) -> Releases
 ```
 
-После этого `ClaudeCompanion.app` открывается обычным кликом всегда. *(Важно: для кнопки «Защищённый браузер» на Mac должен быть установлен Google Chrome, Brave или Microsoft Edge, так как Safari не поддерживает запуск изолированного окна с отдельным прокси).*
+### Как собрать самому локально после правок
 
----
+- **На Windows (PowerShell):**
+  ```powershell
+  cd windows
+  .\build_win.ps1
+  ```
+  Готовый файл появится в `windows\dist\ClaudeCompanion-Windows-x64.exe`.
 
-## Способ 2 — Сборка прямо на Маке друга в 1 клик
+- **На macOS (Терминал или двойной клик по `build_mac.command`):**
+  ```bash
+  cd macos
+  ./build_mac.command
+  ```
+  Готовые `ClaudeCompanion.app` и `.dmg` появятся в `macos/dist/`.
 
-Если скинуть другу саму папку с исходниками:
-1. На Маке дважды кликнуть по файлу **`build_mac.command`** (или запустить `./build_mac.command` в Терминале).
-2. Готовый **`ClaudeCompanion.app`** и `.dmg` появятся в папке `dist/` уже без карантина Gatekeeper.
+- **Через GitHub Actions (авто-релиз сразу под обе ОС):**
+  Создайте новый тег версии (например, `git tag v2.0.1 && git push origin v2.0.1`) или запустите workflow **Build & Release (Windows + macOS)** вручную во вкладке **Actions** с галочкой публикации релиза.
