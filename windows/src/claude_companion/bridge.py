@@ -5,12 +5,17 @@ and synchronized tunnel/Claude lifecycle."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
+from . import APP_NAME, VERSION
 from .core.auth_guard import AuthLinkWatcher
 from .core.browser import launch_proxy_browser
+from .core.claude_code_guard import find_claude_code_binaries
 from .core.cleaner import purge_claude_traces
 from .core.config import (
     AppConfig,
@@ -19,7 +24,13 @@ from .core.config import (
     parse_proxy_string,
     save_config,
 )
-from .core.firewall import disable_killswitch, enable_killswitch, get_killswitch_status
+from .core.diag_log import diag, prompt_save_log_dialog
+from .core.firewall import (
+    disable_killswitch,
+    enable_killswitch,
+    find_claude_install_exe,
+    get_killswitch_status,
+)
 from .core.installer import (
     check_claude_update,
     download_and_install_claude,
@@ -56,6 +67,7 @@ class CompanionBridge:
         self.notifier = NotificationCenter()
         self._window: Any = None
         self._tray: Optional[TrayController] = None
+        self._last_win_h: int = 524
 
         self._state: str = self._compute_resting_state()
         self._external_ip: str = ""
@@ -214,6 +226,7 @@ class CompanionBridge:
         locked = self._is_proxy_locked_and_valid()
         notif = self.notifier.snapshot()
         return {
+            "app_version": VERSION,
             "state": self._state,
             "proxy_raw": self.cfg.proxy_raw,
             "proxy_masked": mask_proxy_for_lock(self.cfg.proxy_raw) if locked else "",
@@ -412,18 +425,30 @@ class CompanionBridge:
         self._push_state(message=msg)
         return self._snapshot(message=msg)
 
-    def confirm_clean_choice(self, do_clean: bool) -> dict[str, Any]:
+    def confirm_clean_choice(self, choice: Any) -> dict[str, Any]:
+        """Handle trace clean choice: 'soft' | 'full' | 'skip' (also accepts legacy bool)."""
         ver = self.cfg.verified_proxy_raw.strip()
-        if do_clean:
+        if isinstance(choice, bool):
+            mode = "soft" if choice else "skip"
+        else:
+            mode = str(choice or "skip").strip().lower()
+
+        if mode in ("soft", "full"):
             self._state = "cleaning"
             self._install_pct = 8
-            self._push_state(message="Беру метёлку и начинаю зачистку...")
+            start_msg = (
+                "Мягкая чистка: убираю хвосты телеметрии, сохраняя чаты и вход..."
+                if mode == "soft"
+                else "Полный сброс: удаляю Device ID и куки для нового аккаунта..."
+            )
+            self._push_state(message=start_msg)
 
             def _on_clean_prog(msg: str, pct: int) -> None:
                 self._install_pct = pct
                 self._push_state(message=msg)
 
             removed = purge_claude_traces(
+                mode=mode,
                 preserve_mcp=True,
                 package_family_name=self.cfg.package_family_name,
                 on_progress=_on_clean_prog,
@@ -432,14 +457,27 @@ class CompanionBridge:
             save_config(self.cfg)
             self._claude_installed = is_claude_installed()
             self._state = "cleaned_ready"
-            msg = f"Вычищено объектов: {removed} (настройки MCP сохранены). Жми Поехали!"
+            if mode == "soft":
+                self.notifier.record(
+                    "ok",
+                    "Мягкая чистка выполнена",
+                    f"Убрано хвостов: {removed} · чаты, сессии и вход сохранены",
+                )
+                msg = f"Хвосты убраны ({removed}), а все чаты, сессии Code, вход и MCP на месте!"
+            else:
+                self.notifier.record(
+                    "ok",
+                    "Полный сброс ID выполнен",
+                    f"Удалено объектов: {removed} · готово для нового аккаунта",
+                )
+                msg = f"Device ID и куки сброшены ({removed}). Локальные чаты и MCP сохранены!"
             self._push_state(message=msg)
             return self._snapshot(message=msg)
 
         self.cfg.clean_choice_done_for_proxy = ver
         save_config(self.cfg)
         self._state = "sleeping"
-        msg = "Текущий профиль сохранён. Нажми на Антропика для запуска!"
+        msg = "Очистка пропущена — профиль не тронут. Нажми на Антропика для запуска!"
         self._push_state(message=msg)
         return self._snapshot(message=msg)
 
@@ -867,7 +905,7 @@ class CompanionBridge:
                     need_inspect = (not pids.issubset(self._verified_pids)) or (
                         (now_mono - self._last_inspect_mono) >= 15.0
                     )
-                    if need_inspect and (now_mono - self._last_launch_mono) >= 3.0:
+                    if need_inspect and (now_mono - self._last_launch_mono) >= 4.5:
                         self._last_inspect_mono = now_mono
                         snap = inspect_claude_processes(self.cfg.local_port)
                         cur_code_pids = set(snap.code_cli_pids)
@@ -883,7 +921,27 @@ class CompanionBridge:
                             self._known_code_cli_pids = cur_code_pids
 
                         if snap.has_unproxied_main:
-                            self._handle_unproxied_claude_while_active()
+                            # Double-check after 1.2s so transient MSIX ClaudeDirect handoff PIDs
+                            # or short-lived worker startups never trigger false-positive kill loops
+                            diag.warn(
+                                "MONITOR",
+                                f"Подозрение на unproxied main PID={list(snap.unproxied_main_pids)}, перепроверяю через 1.2 сек...",
+                            )
+                            time.sleep(1.2)
+                            snap_recheck = inspect_claude_processes(self.cfg.local_port)
+                            if snap_recheck.has_unproxied_main:
+                                diag.warn(
+                                    "MONITOR",
+                                    f"Подтверждён запуск Claude без прокси PID={list(snap_recheck.unproxied_main_pids)} — запускаю перехват",
+                                )
+                                self._handle_unproxied_claude_while_active()
+                            else:
+                                diag.ok(
+                                    "MONITOR",
+                                    "Переходный процесс завершился штатно, перезапуск не требуется",
+                                )
+                                if snap_recheck.main_pids or snap_recheck.code_cli_pids:
+                                    self._verified_pids = set(snap_recheck.all_pids)
                         elif snap.main_pids or snap.code_cli_pids:
                             self._verified_pids = set(pids)
 
@@ -931,7 +989,127 @@ class CompanionBridge:
         self._monitor_thread = threading.Thread(target=_loop, name="CompanionMonitor", daemon=True)
         self._monitor_thread.start()
 
+    # --- Diagnostic Log Viewer & Export API (callable from JS) ---
+
+    def _collect_diagnostic_header(self) -> list[str]:
+        """Collect current system, firewall, tunnel, and Claude process snapshot for exported logs."""
+        lines: list[str] = [
+            f"State:             {self._state}",
+            f"Claude Installed:  {self._claude_installed} (version={self._installed_version or 'none'})",
+            f"Claude Exe Path:   {find_claude_install_exe() or 'not found'}",
+            f"Claude Code Bins:  {list(find_claude_code_binaries())}",
+            f"Tunnel Running:    {self._is_tunnel_running()} (scheme={self._scheme or 'none'}, vless={self.vless_ctrl.is_running}, port={self.cfg.local_port})",
+            f"Local Port Alive:  {is_local_proxy_listening(self.cfg.local_port, timeout=0.25)}",
+            f"Shield Enabled:    fw={self._fw_enabled}, hosts={self._hosts_shield}, needs_refresh={self._rules_need_refresh}",
+            f"Proxy Locked:      {self._is_proxy_locked_and_valid()} ({mask_proxy_for_lock(self.cfg.proxy_raw) or 'unset'})",
+        ]
+        try:
+            snap = inspect_claude_processes(self.cfg.local_port)
+            lines.append(
+                f"Running PIDs:      all={sorted(snap.all_pids)} desktop={list(snap.desktop_pids)} "
+                f"main={list(snap.main_pids)} unproxied={list(snap.unproxied_main_pids)} code_cli={list(snap.code_cli_pids)}"
+            )
+            lines.append(f"Process Exe Paths: {list(snap.exe_paths)}")
+        except Exception as exc:
+            lines.append(f"Process Snapshot Error: {exc}")
+
+        # Include tail of Claude Desktop's own main.log if available (scrubbing any secrets)
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            for rel_log in (
+                Path("Claude") / "logs" / "main.log",
+                Path("Claude-Data") / "logs" / "main.log",
+                Path("Claude-3p") / "logs" / "main.log",
+            ):
+                claude_log = Path(local_app) / rel_log
+                if claude_log.exists():
+                    try:
+                        tail = claude_log.read_text(encoding="utf-8", errors="replace").splitlines()[-35:]
+                        lines.append(f"--- Tail of %LOCALAPPDATA%\\{rel_log} (last 35 lines) ---")
+                        lines.extend(tail)
+                    except OSError:
+                        pass
+        return lines
+
+    def get_diagnostic_logs(self) -> dict[str, Any]:
+        """Return recent log lines and path for the in-app Log modal."""
+        return {
+            "ok": True,
+            "path": str(diag.path),
+            "text": diag.read_text(max_lines=400),
+        }
+
+    def clear_diagnostic_logs(self) -> dict[str, Any]:
+        """Clear persistent companion.log and return fresh state."""
+        diag.clear()
+        return {
+            "ok": True,
+            "path": str(diag.path),
+            "text": diag.read_text(max_lines=400),
+        }
+
+    def open_log_file_external(self) -> dict[str, Any]:
+        """Open companion.log in Notepad."""
+        diag.open_in_explorer()
+        return {"ok": True}
+
+    def save_diagnostic_log_file(self) -> dict[str, Any]:
+        """Open native Windows 'Save As...' dialog to export a shareable diagnostic .txt file."""
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        default_name = f"ClaudeCompanion_diag_{stamp}.txt"
+        diag.info("EXPORT", "Пользователь запросил выгрузку диагностического файла")
+        header_lines = self._collect_diagnostic_header()
+        report_text = diag.build_export_report(extra_header_lines=header_lines)
+        try:
+            saved, out_path = prompt_save_log_dialog(default_name, report_text)
+            if not saved:
+                return {"ok": False, "cancelled": True}
+            diag.ok("EXPORT", f"Диагностический отчёт сохранён: {out_path}")
+            return {"ok": True, "path": out_path}
+        except Exception as exc:
+            diag.exception("EXPORT", "Ошибка сохранения файла лога", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def minimize_window(self) -> dict[str, Any]:
+        """Minimize frameless 16-Bit Pixel OS window to taskbar."""
+        if self._window is not None:
+            try:
+                self._window.minimize()
+            except Exception:
+                pass
+        return {"ok": True}
+
+    def hide_to_tray(self) -> dict[str, Any]:
+        """Hide frameless window to Windows System Tray (same behavior as titlebar X)."""
+        if self._window is not None:
+            try:
+                self._window.hide()
+            except Exception:
+                pass
+        if self._tray is not None:
+            try:
+                self._tray.notify(
+                    APP_NAME,
+                    "Свёрнуто в трей. Для полного выхода нажми ПКМ по иконке → Выход.",
+                )
+            except Exception:
+                pass
+        return {"ok": True}
+
+    def sync_window_height(self, height_px: int) -> dict[str, Any]:
+        """Auto-fit frameless window height to content (e.g. when onboarding bubble appears)."""
+        if self._window is not None:
+            try:
+                target_h = max(490, min(720, int(height_px)))
+                if abs(target_h - self._last_win_h) >= 2:
+                    self._last_win_h = target_h
+                    self._window.resize(408, target_h)
+            except Exception:
+                pass
+        return {"ok": True}
+
     def shutdown(self) -> None:
+        diag.info("SESSION", "Завершение работы Claude Companion")
         self._stop_monitor.set()
         self.auth_watcher.stop()
         stop_running_claude()

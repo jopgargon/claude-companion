@@ -13,6 +13,7 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 from .config import UpstreamProxy
+from .diag_log import diag
 
 CONNECT_TIMEOUT = 18.0
 HANDSHAKE_TIMEOUT = 15.0
@@ -207,6 +208,7 @@ async def check_proxy_health_async(proxy: UpstreamProxy) -> ProxyCheckResult:
     if res_socks.ok:
         return res_socks
 
+    diag.warn("PROXY", f"Проверка прокси не прошла", f"HTTP: {res_http.error} | SOCKS5: {res_socks.error}")
     return ProxyCheckResult(
         ok=False,
         scheme="auto",

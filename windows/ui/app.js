@@ -1,6 +1,10 @@
-/* Minimalist step-by-step VPN UI controller wired to pywebview Python bridge. */
+/* 16-Bit Pixel OS UI controller wired to pywebview Python bridge. */
 
 (() => {
+  const shellRoot = document.getElementById("shell-root");
+  const winMinBtn = document.getElementById("win-min-btn");
+  const winCloseBtn = document.getElementById("win-close-btn");
+
   const mascotBtn = document.getElementById("mascot-btn");
   const mascotStage = document.getElementById("mascot-stage");
   const speechBubble = document.getElementById("speech-bubble");
@@ -13,10 +17,16 @@
   const progressBar = document.getElementById("install-progress-bar");
   const progressPct = document.getElementById("install-progress-pct");
 
-  const statusPill = document.getElementById("status-pill");
-  const statusPillText = document.getElementById("status-pill-text");
+  const appVersionTag = document.getElementById("app-version-tag");
   const heroTitle = document.getElementById("hero-title");
+  const heroTitleMessage = document.getElementById("hero-title-message");
+  const heroTunnelState = document.getElementById("hero-tunnel-state");
+  const heroTunnelStateValue = document.getElementById("hero-tunnel-state-value");
   const heroSubtitle = document.getElementById("hero-subtitle");
+  const heroAddressLabel = document.getElementById("hero-address-label");
+  const heroAddressValue = document.getElementById("hero-address-value");
+  const heroLatency = document.getElementById("hero-latency");
+  const heroLatencyValue = document.getElementById("hero-latency-value");
 
   const inputWrap = document.getElementById("input-wrap");
   const proxyInput = document.getElementById("proxy-input");
@@ -33,6 +43,20 @@
   const reinstallBtn = document.getElementById("reinstall-btn");
   const reinstallLabel = document.getElementById("reinstall-label");
   const updateDot = document.getElementById("update-dot");
+  const logBtn = document.getElementById("log-btn");
+  const logModal = document.getElementById("log-modal");
+  const logCloseBtn = document.getElementById("log-close-btn");
+  const logOutput = document.getElementById("log-output");
+  const logStatus = document.getElementById("log-status");
+  const logSaveBtn = document.getElementById("log-save-btn");
+  const logCopyBtn = document.getElementById("log-copy-btn");
+  const logRefreshBtn = document.getElementById("log-refresh-btn");
+  const logClearBtn = document.getElementById("log-clear-btn");
+  const cleanModal = document.getElementById("clean-modal");
+  const cleanCloseBtn = document.getElementById("clean-close-btn");
+  const cleanSoftBtn = document.getElementById("clean-soft-btn");
+  const cleanFullBtn = document.getElementById("clean-full-btn");
+  const cleanSkipBtn = document.getElementById("clean-skip-btn");
   const eventWrap = document.getElementById("event-wrap");
   const tickerBtn = document.getElementById("ticker-btn");
   const tickerDot = document.getElementById("ticker-dot");
@@ -42,7 +66,6 @@
   const versionBadge = document.getElementById("version-badge");
 
   let currentState = "need_proxy";
-  let lastRenderedMascotState = "";
   let realProxyRaw = "";
   let proxyLocked = false;
   let rulesNeedRefresh = false;
@@ -51,13 +74,67 @@
   let secondaryActionHandler = null;
   let busy = false;
 
+  /* Custom 16-Bit Frameless Window Controls */
+  if (winMinBtn) {
+    winMinBtn.addEventListener("click", () => {
+      if (window.pywebview && window.pywebview.api) {
+        window.pywebview.api.minimize_window();
+      }
+    });
+  }
+
+  if (winCloseBtn) {
+    winCloseBtn.addEventListener("click", () => {
+      if (window.pywebview && window.pywebview.api) {
+        window.pywebview.api.hide_to_tray();
+      }
+    });
+  }
+
+  function requestWindowHeightSync() {
+    if (!shellRoot || !window.pywebview || !window.pywebview.api) return;
+    requestAnimationFrame(() => {
+      const h = Math.ceil(shellRoot.getBoundingClientRect().height);
+      if (h > 400) {
+        window.pywebview.api.sync_window_height(h);
+      }
+    });
+  }
+
+  function setTunnelText(text, tone = "", stateLabel = "") {
+    heroTitle.className = `arc-status-row arc-tunnel-line ${tone}`.trim();
+    heroTitleMessage.textContent = text;
+    heroTunnelStateValue.textContent = stateLabel;
+    heroTunnelState.classList.toggle("is-hidden", !stateLabel);
+    requestWindowHeightSync();
+  }
+
+  function setConnectionDetails({ label = "IP:", address, latency = "", tone = "" }) {
+    heroSubtitle.className = `arc-status-row arc-ip-line ${tone}`.trim();
+    heroAddressLabel.textContent = label;
+    heroAddressValue.textContent = address;
+    heroLatencyValue.textContent = latency;
+    heroLatency.classList.toggle("is-hidden", !latency);
+  }
+
+  function setFeedback(text, tone = "") {
+    if (!text) {
+      proxyFeedback.textContent = "";
+      proxyFeedback.className = "proxy-feedback is-hidden";
+    } else {
+      proxyFeedback.textContent = text;
+      proxyFeedback.className = tone ? `proxy-feedback is-${tone}` : "proxy-feedback";
+    }
+    requestWindowHeightSync();
+  }
+
   function configureBubble(text, primaryLabel, onPrimary, secondaryLabel, onSecondary, level = "info") {
     if (!text) {
-      speechBubble.className = "speech-bubble is-hidden";
+      speechBubble.className = "speech-bubble px-notched is-hidden";
       return;
     }
     bubbleText.textContent = text;
-    speechBubble.className = `speech-bubble is-${level || "info"}`;
+    speechBubble.className = `speech-bubble px-notched is-${level || "info"}`;
 
     primaryActionHandler = onPrimary || null;
     secondaryActionHandler = onSecondary || null;
@@ -122,21 +199,59 @@
     }
   }
 
+  function formatIpAndLatency(data, state) {
+    const ip = (data.external_ip || "").trim();
+    const ms = Number(data.latency_ms || 0);
+    const latency = ms > 0 ? `${ms} мс` : "";
+
+    if (state === "active") {
+      if (ip) {
+        return { address: ip, latency: latency || "—", tone: "is-ok" };
+      }
+      return { label: "Локальный туннель:", address: `127.0.0.1:${data.local_port || 18080}`, tone: "is-ok" };
+    }
+
+    if (state === "waking" || state === "installing") {
+      if (ip && ms > 0) {
+        return { address: ip, latency, tone: "is-info" };
+      }
+      return { address: "соединение с узлом…", latency: "замер…", tone: "is-info" };
+    }
+
+    if (state === "cleaning") {
+      return { label: "Локальный профиль:", address: "чаты и вход сохраняются", tone: "is-info" };
+    }
+
+    if (state === "need_proxy") {
+      return { label: "Маршрут не задан.", address: "Закрепи VLESS или прокси", tone: "is-err" };
+    }
+
+    return { address: ip || "не подключён", latency: (ip && latency) || "ожидание" };
+  }
+
   function applyState(data) {
     if (!data) return;
     currentState = data.state || "sleeping";
 
-    if (lastRenderedMascotState !== currentState) {
-      window.MascotRenderer.render(mascotStage, currentState);
-      lastRenderedMascotState = currentState;
+    if (appVersionTag && data.app_version) {
+      appVersionTag.textContent = `[v${data.app_version}]`;
     }
+
+    fwEnabled = Boolean(data.fw_enabled);
+    rulesNeedRefresh = Boolean(data.rules_need_refresh);
+
+    window.MascotRenderer.render(mascotStage, currentState, {
+      fwEnabled,
+      rulesNeedRefresh,
+      updateAvailable: Boolean(data.update_available),
+    });
 
     syncLockUi(data);
 
-    // Step-by-step speech bubbles + live backend alert bubbles
+    // Step-by-step onboarding bubbles + backend notifications
     if (currentState === "need_proxy") {
       configureBubble(
-        "Погоди! Сначала вставь свой прокси снизу и нажми «Применить»",
+        "Вставь свой прокси или ссылку vless:// снизу и нажми «ПРИМЕНИТЬ»",
         null,
         null,
         null,
@@ -145,16 +260,16 @@
       );
     } else if (currentState === "ask_clean") {
       configureBubble(
-        "Чистая установка? Удалим старые следы и ID устройства, чтобы не спалить аккаунт? (MCP сохраню)",
-        "Да, очистить следы",
-        () => handleCleanChoice(true),
-        "Оставить как есть",
-        () => handleCleanChoice(false),
+        "Выбери режим защиты профиля: мягкая уборка хвостов (чаты и вход сохраняются) или полный сброс ID для нового аккаунта.",
+        "Выбрать режим...",
+        () => openCleanModal(),
+        "Не чистить",
+        () => handleCleanChoice("skip"),
         "warn"
       );
     } else if (currentState === "cleaned_ready") {
       configureBubble(
-        "Следы зачищены! Теперь всё стерильно — можно устанавливать и запускать.",
+        "Следы зачищены! Теперь всё стерильно — можно запускать.",
         "Поехали!",
         () => triggerMascotClick(),
         null,
@@ -163,8 +278,8 @@
       );
     } else if (currentState === "missing_claude") {
       configureBubble(
-        "А Клода на ПК нет! Давай установим.",
-        "Скачать и установить через прокси",
+        "Claude Desktop не найден на ПК. Скачаем и установим строго через твой туннель!",
+        "Скачать и установить",
         () => runInstallFlow(),
         null,
         null,
@@ -183,7 +298,7 @@
       configureBubble(null);
     }
 
-    // Install OR Clean progress bar
+    // Install OR Clean segmented pixel progress bar
     if (currentState === "installing" || currentState === "cleaning") {
       progressWrap.classList.remove("is-hidden");
       const pct = Math.max(0, Math.min(100, Number(data.install_pct || 0)));
@@ -193,103 +308,70 @@
       progressWrap.classList.add("is-hidden");
     }
 
-    mascotBtn.className = `mascot-ring is-${currentState}`;
-    statusPill.className = `status-pill is-${currentState}`;
-    heroSubtitle.className = "hero-subtitle";
+    mascotBtn.className = `crt-bezel is-${currentState}`;
 
+    // Tunnel status
     if (currentState === "active") {
-      if (data.is_vless) {
-        statusPillText.textContent = data.proxy_alive ? "VLESS · онлайн" : "VLESS · пауза";
+      if (data.message && !data.message.startsWith("Работает через ")) {
+        setTunnelText(data.message);
       } else {
-        const conns = data.active_conns || 0;
-        statusPillText.textContent = `Активен (${conns})`;
+        const protocol = data.is_vless ? "Reality" : (data.scheme || "HTTP");
+        setTunnelText(`Защищённый туннель ${protocol}`, "", "Активен");
       }
-      heroTitle.textContent = "Claude в сети";
-      heroSubtitle.textContent =
-        data.message ||
-        (data.external_ip
-          ? `Через ${data.external_ip} (${data.scheme || "HTTP"}). Скопируй ссылку входа — откроется в прокси-браузере.`
-          : "Защищённый туннель активен. Нажми снова, чтобы усыпить.");
     } else if (currentState === "need_proxy") {
-      statusPillText.textContent = "Шаг 1 · Прокси";
-      heroTitle.textContent = "Закрепи прокси";
-      heroSubtitle.className = "hero-subtitle is-warn";
-      heroSubtitle.textContent = "После проверки прокси закроется на замочек от случайных правок.";
+      setTunnelText("Прямой выход заблокирован щитом", "is-warn");
     } else if (currentState === "ask_clean") {
-      statusPillText.textContent = "Шаг 2 · Профиль";
-      heroTitle.textContent = "Чистый старт?";
-      heroSubtitle.textContent = "Очистка уберёт старый ID устройства и куки перед входом в аккаунт.";
+      setTunnelText("Проверка чистоты профиля перед стартом", "");
     } else if (currentState === "cleaning") {
-      statusPillText.textContent = "Очистка...";
-      heroTitle.textContent = "Выметаю старые следы...";
-      heroSubtitle.textContent = data.message || "Удаляю старый Device ID и куки...";
+      setTunnelText(data.message || "Удаляю хвосты Sentry и старый сетевой кэш", "");
     } else if (currentState === "cleaned_ready") {
-      statusPillText.textContent = "Готов к старту";
-      heroTitle.textContent = "Профиль чист";
-      heroSubtitle.textContent = data.message || "Нажми на Антропика или кнопку выше, чтобы продолжить.";
+      setTunnelText(data.message || "Хвосты убраны — нажми на экран для запуска", "");
     } else if (currentState === "searching") {
-      statusPillText.textContent = "Поиск...";
-      heroTitle.textContent = "Гляжу по сторонам...";
-      heroSubtitle.textContent = "Проверяю, установлен ли Claude Desktop на компьютере";
+      setTunnelText("Проверяю установку Claude Desktop на ПК...", "");
     } else if (currentState === "missing_claude") {
-      statusPillText.textContent = "Шаг 3 · Установка";
-      heroTitle.textContent = "Claude не найден";
       if (data.error) {
-        heroSubtitle.className = "hero-subtitle is-err";
-        heroSubtitle.textContent = data.error;
+        setTunnelText(data.error, "is-err");
       } else {
-        heroSubtitle.textContent = "Скачаем полный офлайн-пакет строго через твой прокси.";
+        setTunnelText("Готов скачать офлайн-пакет через туннель", "");
       }
     } else if (currentState === "installing") {
-      statusPillText.textContent = "Установка...";
-      heroTitle.textContent = "Устанавливаю Claude";
-      heroSubtitle.textContent = data.message || "Скачиваю офлайн-пакет через прокси...";
+      setTunnelText(data.message || "Скачиваю и ставлю Claude через туннель...", "");
     } else if (currentState === "waking") {
-      statusPillText.textContent = "Подключение...";
-      heroTitle.textContent = "Просыпаюсь...";
-      heroSubtitle.textContent = data.message || "Проверяю прокси и запускаю Claude";
+      setTunnelText(data.message || "Рукопожатие туннеля и запуск Claude...", "");
     } else if (currentState === "claude_closed") {
-      statusPillText.textContent = "Claude закрыт";
-      heroTitle.textContent = "Claude закрыт";
-      heroSubtitle.className = "hero-subtitle is-warn";
-      heroSubtitle.textContent =
-        "Не запускай его из Пуска — нажми на Антропика, чтобы снова открыть безопасно через прокси.";
+      setTunnelText("Не открывай из Пуска — запускай нажатием на экран", "is-warn");
     } else {
-      statusPillText.textContent = "Готов";
-      heroTitle.textContent = "Claude спит";
       if (data.error) {
-        heroSubtitle.className = "hero-subtitle is-err";
-        heroSubtitle.textContent = data.error;
-      } else if (data.message) {
-        heroSubtitle.textContent = data.message;
+        setTunnelText(data.error, "is-err");
+      } else if (data.message && !data.message.startsWith("Закреплён:")) {
+        setTunnelText(data.message, "");
       } else {
-        heroSubtitle.textContent = "Нажми на Антропика, чтобы включить защиту и запустить Claude";
+        setTunnelText("Туннель в режиме ожидания запуска", "");
       }
     }
 
-    fwEnabled = Boolean(data.fw_enabled);
-    rulesNeedRefresh = Boolean(data.rules_need_refresh);
+    setConnectionDetails(formatIpAndLatency(data, currentState));
+
+    // Footer 4 tactile keys
     if (fwEnabled && rulesNeedRefresh) {
-      fwBtn.className = "fw-link is-off";
-      fwText.textContent = "Щит: обновить";
+      fwBtn.className = "arc-key fw-link is-off";
+      fwText.textContent = "ЩИТ:!";
     } else if (fwEnabled) {
-      fwBtn.className = "fw-link is-on";
-      fwText.textContent = "Щит: вкл";
+      fwBtn.className = "arc-key fw-link is-on";
+      fwText.textContent = "ЩИТ";
     } else {
-      fwBtn.className = "fw-link is-off";
-      fwText.textContent = "Щит: авто";
+      fwBtn.className = "arc-key fw-link is-off";
+      fwText.textContent = "ЩИТ:0";
     }
 
     if (data.update_available) {
       updateDot.classList.remove("is-hidden");
       reinstallBtn.classList.add("has-update");
-      reinstallLabel.textContent = data.latest_version
-        ? `Обновить (${data.latest_version})`
-        : "Обновить Claude";
+      reinstallLabel.textContent = "ОБНОВ!";
     } else {
       updateDot.classList.add("is-hidden");
       reinstallBtn.classList.remove("has-update");
-      reinstallLabel.textContent = "Обновить Claude";
+      reinstallLabel.textContent = "ОБНОВ";
     }
 
     if (versionBadge) {
@@ -302,8 +384,8 @@
         tickerText,
         popoverList: eventList,
         emptyLabel: data.installed_version
-          ? `Claude ${data.installed_version} · защита готова`
-          : "Защита готова",
+          ? `CLAUDE ${data.installed_version} · УТЕЧЕК: 0`
+          : "ЗАЩИТА ГОТОВА · УТЕЧЕК: 0",
       });
     }
   }
@@ -312,11 +394,24 @@
     applyState(data);
   };
 
-  async function handleCleanChoice(doClean) {
+  function openCleanModal() {
+    if (cleanModal) {
+      cleanModal.classList.remove("is-hidden");
+    }
+  }
+
+  function closeCleanModal() {
+    if (cleanModal) {
+      cleanModal.classList.add("is-hidden");
+    }
+  }
+
+  async function handleCleanChoice(mode) {
     if (busy || !window.pywebview) return;
+    closeCleanModal();
     busy = true;
     try {
-      const res = await window.pywebview.api.confirm_clean_choice(doClean);
+      const res = await window.pywebview.api.confirm_clean_choice(mode);
       applyState(res);
     } finally {
       busy = false;
@@ -330,8 +425,7 @@
       const res = await window.pywebview.api.install_and_launch_claude();
       applyState(res);
     } catch (err) {
-      heroSubtitle.className = "hero-subtitle is-err";
-      heroSubtitle.textContent = String(err);
+      setTunnelText(String(err), "is-err");
     } finally {
       busy = false;
     }
@@ -341,14 +435,10 @@
     if (busy || !window.pywebview) return;
     busy = true;
     try {
-      if (currentState === "need_proxy") {
-        lastRenderedMascotState = "";
-      }
       const res = await window.pywebview.api.toggle_companion();
       applyState(res);
     } catch (err) {
-      heroSubtitle.className = "hero-subtitle is-err";
-      heroSubtitle.textContent = String(err);
+      setTunnelText(String(err), "is-err");
     } finally {
       busy = false;
     }
@@ -360,37 +450,32 @@
     if (busy || !window.pywebview) return;
     const raw = proxyInput.value.trim();
     if (!raw) {
-      proxyFeedback.className = "proxy-feedback is-err";
-      proxyFeedback.textContent = "Сначала вставь адрес прокси в поле слева.";
+      setFeedback("Сначала вставь адрес прокси или vless:// в поле слева.", "err");
       proxyInput.focus();
       return;
     }
 
     busy = true;
     applyBtn.disabled = true;
-    applyBtnLabel.textContent = "Проверяю...";
-    proxyFeedback.className = "proxy-feedback";
-    proxyFeedback.textContent = "Проверяю и закрепляю прокси...";
+    applyBtnLabel.textContent = "ПРОВЕРКА";
+    setFeedback("Проверяю соединение и замеряю задержку...");
 
     try {
       const res = await window.pywebview.api.apply_and_lock_proxy(raw);
       if (res.ok) {
-        proxyFeedback.className = "proxy-feedback is-ok";
-        proxyFeedback.textContent = `Закреплён под замочком: ${res.ip} (${res.scheme}, ${res.latency_ms} мс)`;
+        setFeedback(`Закреплён: ${res.ip} (${res.scheme}, ${res.latency_ms} мс)`, "ok");
         if (res.snapshot) {
           applyState(res.snapshot);
         }
       } else {
-        proxyFeedback.className = "proxy-feedback is-err";
-        proxyFeedback.textContent = `Ошибка: ${res.error}`;
+        setFeedback(`Ошибка: ${res.error}`, "err");
       }
     } catch (err) {
-      proxyFeedback.className = "proxy-feedback is-err";
-      proxyFeedback.textContent = String(err);
+      setFeedback(String(err), "err");
     } finally {
       busy = false;
       applyBtn.disabled = false;
-      applyBtnLabel.textContent = "Применить";
+      applyBtnLabel.textContent = "ПРИМЕНИТЬ";
     }
   });
 
@@ -400,8 +485,7 @@
     try {
       const res = await window.pywebview.api.unlock_proxy();
       applyState(res);
-      proxyFeedback.className = "proxy-feedback";
-      proxyFeedback.textContent = "Поле открыто — введи новый прокси и нажми «Применить»";
+      setFeedback("Поле открыто — введи новый прокси и нажми «ПРИМЕНИТЬ»");
       proxyInput.focus();
       proxyInput.select();
     } finally {
@@ -412,25 +496,21 @@
   billingBtn.addEventListener("click", async () => {
     if (busy || !window.pywebview) return;
     billingBtn.disabled = true;
-    billingBtnLabel.textContent = "Открываю защищённый браузер...";
-    proxyFeedback.className = "proxy-feedback";
-    proxyFeedback.textContent = "Поднимаю туннель для браузера...";
+    billingBtnLabel.textContent = "ЗАПУСК ПРОКСИ-БРАУЗЕРА...";
+    setFeedback("Поднимаю туннель для браузера...");
 
     try {
       const res = await window.pywebview.api.open_billing_browser();
       if (res.ok) {
-        proxyFeedback.className = "proxy-feedback is-ok";
-        proxyFeedback.textContent = `Открыт ${res.browser} через ${res.ip || "локальный прокси"}`;
+        setFeedback(`Открыт ${res.browser} через ${res.ip || "локальный туннель"}`, "ok");
       } else {
-        proxyFeedback.className = "proxy-feedback is-err";
-        proxyFeedback.textContent = res.error;
+        setFeedback(res.error, "err");
       }
     } catch (err) {
-      proxyFeedback.className = "proxy-feedback is-err";
-      proxyFeedback.textContent = String(err);
+      setFeedback(String(err), "err");
     } finally {
       billingBtn.disabled = false;
-      billingBtnLabel.textContent = "Аккаунт и подписка (прокси-браузер)";
+      billingBtnLabel.textContent = "АККАУНТ И ПОДПИСКА (ПРОКСИ-БРАУЗЕР)";
     }
   });
 
@@ -475,27 +555,127 @@
     try {
       const res = await window.pywebview.api.ask_clean_manually();
       applyState(res);
+      if (res && res.state === "ask_clean") {
+        openCleanModal();
+      }
     } finally {
       busy = false;
     }
   });
 
+  if (cleanModal) {
+    cleanSoftBtn.addEventListener("click", () => handleCleanChoice("soft"));
+    cleanFullBtn.addEventListener("click", () => handleCleanChoice("full"));
+    cleanSkipBtn.addEventListener("click", () => handleCleanChoice("skip"));
+    cleanCloseBtn.addEventListener("click", closeCleanModal);
+    cleanModal.addEventListener("click", (e) => {
+      if (e.target === cleanModal) closeCleanModal();
+    });
+  }
+
   async function triggerUpdateClick() {
     if (busy || !window.pywebview) return;
     busy = true;
-    reinstallLabel.textContent = "Проверяю...";
+    reinstallLabel.textContent = "ПРОВЕР...";
     try {
       const res = await window.pywebview.api.update_or_install_claude();
       applyState(res);
     } catch (err) {
-      heroSubtitle.className = "hero-subtitle is-err";
-      heroSubtitle.textContent = String(err);
+      setTunnelText(String(err), "is-err");
     } finally {
       busy = false;
     }
   }
 
   reinstallBtn.addEventListener("click", triggerUpdateClick);
+
+  async function refreshLogModalContent() {
+    if (!window.pywebview || !logOutput) return;
+    try {
+      const res = await window.pywebview.api.get_diagnostic_logs();
+      if (res && res.ok) {
+        logOutput.textContent = res.text || "Журнал пока пуст.";
+        logOutput.scrollTop = logOutput.scrollHeight;
+      }
+    } catch (err) {
+      logOutput.textContent = "Ошибка чтения журнала: " + String(err);
+    }
+  }
+
+  if (logBtn && logModal) {
+    logBtn.addEventListener("click", async () => {
+      logStatus.className = "log-status";
+      logStatus.textContent = "";
+      logModal.classList.remove("is-hidden");
+      await refreshLogModalContent();
+    });
+
+    logCloseBtn.addEventListener("click", () => {
+      logModal.classList.add("is-hidden");
+    });
+
+    logModal.addEventListener("click", (e) => {
+      if (e.target === logModal) {
+        logModal.classList.add("is-hidden");
+      }
+    });
+
+    logRefreshBtn.addEventListener("click", async () => {
+      await refreshLogModalContent();
+      logStatus.className = "log-status is-ok";
+      logStatus.textContent = "Журнал обновлён";
+    });
+
+    logCopyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(logOutput.textContent || "");
+        logStatus.className = "log-status is-ok";
+        logStatus.textContent = "Скопировано в буфер обмена!";
+      } catch (err) {
+        logStatus.className = "log-status is-err";
+        logStatus.textContent = "Не удалось скопировать: " + String(err);
+      }
+    });
+
+    logClearBtn.addEventListener("click", async () => {
+      if (!window.pywebview) return;
+      try {
+        const res = await window.pywebview.api.clear_diagnostic_logs();
+        logOutput.textContent = (res && res.text) || "Журнал очищен.";
+        logStatus.className = "log-status";
+        logStatus.textContent = "Журнал очищен";
+      } catch (err) {
+        logStatus.className = "log-status is-err";
+        logStatus.textContent = String(err);
+      }
+    });
+
+    logSaveBtn.addEventListener("click", async () => {
+      if (!window.pywebview) return;
+      logSaveBtn.disabled = true;
+      logStatus.className = "log-status";
+      logStatus.textContent = "Выбери папку для сохранения диагностического файла...";
+      try {
+        const res = await window.pywebview.api.save_diagnostic_log_file();
+        if (res && res.ok) {
+          logStatus.className = "log-status is-ok";
+          logStatus.textContent = `Файл сохранён: ${res.path}`;
+          await refreshLogModalContent();
+        } else if (res && res.cancelled) {
+          logStatus.className = "log-status";
+          logStatus.textContent = "Сохранение отменено";
+        } else {
+          logStatus.className = "log-status is-err";
+          logStatus.textContent = `Ошибка: ${(res && res.error) || "не удалось сохранить"}`;
+        }
+      } catch (err) {
+        logStatus.className = "log-status is-err";
+        logStatus.textContent = String(err);
+      } finally {
+        logSaveBtn.disabled = false;
+      }
+    });
+  }
 
   tickerBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -509,16 +689,11 @@
   });
 
   window.MascotRenderer.render(mascotStage, "sleeping");
-  lastRenderedMascotState = "sleeping";
 
   window.addEventListener("pywebviewready", async () => {
     try {
       const initial = await window.pywebview.api.get_initial_state();
       applyState(initial);
-      if (initial.proxy_locked) {
-        proxyFeedback.className = "proxy-feedback is-ok";
-        proxyFeedback.textContent = "Прокси закреплён под замочком";
-      }
     } catch (err) {
       console.error(err);
     }

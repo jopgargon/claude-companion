@@ -18,9 +18,19 @@ from .tray_popup import StyledTrayPopup
 WM_USER = 0x0400
 WM_TRAYICON = WM_USER + 20
 WM_DESTROY = 0x0002
+WM_COMMAND = 0x0111
+WM_NULL = 0x0000
+WM_CONTEXTMENU = 0x007B
 WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONUP = 0x0205
+
+MF_STRING = 0x00000000
+MF_SEPARATOR = 0x00000800
+MF_GRAYED = 0x00000001
+TPM_RIGHTBUTTON = 0x0002
+TPM_RETURNCMD = 0x0100
+TPM_NONOTIFY = 0x0080
 
 NIM_ADD = 0x00000000
 NIM_MODIFY = 0x00000001
@@ -37,53 +47,93 @@ LR_LOADFROMFILE = 0x00000010
 
 
 def _draw_mascot_head_tray_image(state: str, has_update: bool = False) -> Image.Image:
-    """Draw the Anthropic mascot head with top tuft, status dot & optional update badge (256x256 supersampled)."""
-    s = 256
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
+    """Draw the 16-Bit Pixel Clawd mascot on a crisp 24x24 integer pixel grid upscaled via NEAREST."""
+    g = 24
+    img = Image.new("RGBA", (g, g), (0, 0, 0, 0))
 
-    body_fill = "#D97757" if state in ("active", "claude_closed") else "#9E563E"
+    def px(x: int, y: int, w: int, h: int, hex_col: str) -> None:
+        hc = hex_col.lstrip("#")
+        rgba = (int(hc[0:2], 16), int(hc[2:4], 16), int(hc[4:6], 16), 255)
+        for py in range(max(0, y), min(g, y + h)):
+            for px_x in range(max(0, x), min(g, x + w)):
+                img.putpixel((px_x, py), rgba)
 
-    # Cute top tuft
-    d.ellipse((s * 0.41, s * 0.04, s * 0.59, s * 0.22), fill=body_fill)
+    is_awake = state in ("active", "cleaned_ready", "waking", "installing", "cleaning", "searching")
+    is_warn = state in ("claude_closed", "ask_clean", "missing_claude")
+    is_err = state == "need_proxy"
 
-    # Rounded square head (occupies full tray canvas cleanly so it's super legible at 16-24px!)
-    d.rounded_rectangle(
-        (int(s * 0.08), int(s * 0.14), int(s * 0.92), int(s * 0.92)),
-        radius=int(s * 0.24),
-        fill=body_fill,
-        outline="#1A1916",
-        width=6,
-    )
-
-    if state == "active":
-        # Bright awake eyes + white highlights + smile
-        d.ellipse((s * 0.25, s * 0.38, s * 0.41, s * 0.56), fill="#1A1916")
-        d.ellipse((s * 0.31, s * 0.41, s * 0.38, s * 0.48), fill="#F3EFE6")
-
-        d.ellipse((s * 0.59, s * 0.38, s * 0.75, s * 0.56), fill="#1A1916")
-        d.ellipse((s * 0.65, s * 0.41, s * 0.72, s * 0.48), fill="#F3EFE6")
-
-        d.arc((s * 0.35, s * 0.52, s * 0.65, s * 0.76), start=18, end=162, fill="#1A1916", width=11)
-        # Green active corner dot
-        d.ellipse((s * 0.68, s * 0.68, s * 0.98, s * 0.98), fill="#65B883", outline="#1A1916", width=8)
-    elif state == "claude_closed":
-        # Alert eyes + amber warning badge
-        d.ellipse((s * 0.25, s * 0.40, s * 0.40, s * 0.56), fill="#1A1916")
-        d.ellipse((s * 0.60, s * 0.40, s * 0.75, s * 0.56), fill="#1A1916")
-        d.line((s * 0.38, s * 0.70, s * 0.62, s * 0.70), fill="#1A1916", width=11)
-        d.ellipse((s * 0.66, s * 0.66, s * 0.98, s * 0.98), fill="#E5A93C", outline="#1A1916", width=8)
+    c_out = "#140E0C"
+    if is_awake or is_warn:
+        c_main, c_hi, c_shine, c_shade = "#E07A58", "#F49E80", "#FFD2C2", "#BD593A"
+    elif is_err:
+        c_main, c_hi, c_shine, c_shade = "#C96749", "#DF8468", "#F2B39E", "#9C452B"
     else:
-        # Sleeping curved eyes
-        d.arc((s * 0.23, s * 0.42, s * 0.43, s * 0.58), start=15, end=165, fill="#1A1916", width=12)
-        d.arc((s * 0.57, s * 0.42, s * 0.77, s * 0.58), start=15, end=165, fill="#1A1916", width=12)
-        d.ellipse((s * 0.46, s * 0.67, s * 0.54, s * 0.75), fill="#1A1916")
+        c_main, c_hi, c_shine, c_shade = "#A85B41", "#C27358", "#D9957E", "#82402A"
+
+    # Blocky Pixel Clawd silhouette filling the tray icon cleanly (bx=3..20, by=3..16)
+    px(4, 2, 16, 15, c_out)
+    px(3, 3, 18, 13, c_out)
+    px(4, 3, 16, 13, c_main)
+    px(5, 3, 14, 1, c_hi)
+    px(4, 15, 16, 1, c_shade)
+    # Glossy corner highlight
+    px(15, 4, 3, 1, c_shine)
+    px(17, 5, 2, 2, c_shine)
+
+    # Stubby left & right arms
+    px(0, 8, 3, 4, c_out)
+    px(1, 9, 3, 2, c_main)
+    px(21, 8, 3, 4, c_out)
+    px(20, 9, 3, 2, c_main)
+
+    # 4 Iconic Legs at bottom (y=16..22)
+    for idx, lx in enumerate((4, 8, 13, 17)):
+        px(lx, 16, 3, 6, c_out)
+        px(lx + 1, 16, 1, 5, c_main if idx % 2 == 0 else c_shade)
+
+    # Expressive 16-bit eyes
+    if state == "active" or state == "cleaned_ready":
+        px(7, 7, 2, 4, c_out)
+        px(15, 7, 2, 4, c_out)
+        px(10, 12, 4, 1, "#7D331D")
+        # Blue headphones earcups
+        px(2, 5, 2, 5, "#3B78CC")
+        px(20, 5, 2, 5, "#3B78CC")
+    elif is_err:
+        # X X pixel eyes
+        for ex in (6, 15):
+            px(ex, 7, 1, 1, c_out)
+            px(ex + 2, 7, 1, 1, c_out)
+            px(ex + 1, 8, 1, 1, c_out)
+            px(ex, 9, 1, 1, c_out)
+            px(ex + 2, 9, 1, 1, c_out)
+    elif is_warn:
+        px(7, 8, 2, 3, c_out)
+        px(15, 8, 2, 3, c_out)
+        px(6, 6, 2, 1, c_out)
+        px(16, 6, 2, 1, c_out)
+    else:
+        # Sleeping closed eyes
+        px(6, 9, 4, 1, c_out)
+        px(14, 9, 4, 1, c_out)
+
+    # Bottom-right crisp pixel status LED badge
+    if state == "active":
+        px(16, 16, 8, 8, c_out)
+        px(17, 17, 6, 6, "#72F5A5")
+        px(18, 18, 2, 2, "#DDFCE8")
+    elif is_warn:
+        px(16, 16, 8, 8, c_out)
+        px(17, 17, 6, 6, "#FFC14D")
+    elif is_err:
+        px(16, 16, 8, 8, c_out)
+        px(17, 17, 6, 6, "#FF7A73")
 
     if has_update:
-        # Distinct sky-blue update badge on top-right corner so updates are immediately visible in tray
-        d.ellipse((s * 0.66, s * 0.02, s * 0.98, s * 0.34), fill="#55B8FF", outline="#1A1916", width=8)
+        px(16, 0, 8, 8, c_out)
+        px(17, 1, 6, 6, "#63C7FF")
 
-    return img
+    return img.resize((256, 256), Image.Resampling.NEAREST)
 
 
 WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -135,6 +185,7 @@ class TrayController:
         self._on_show = on_show
         self._on_billing = on_billing
         self._on_quit = on_quit
+        self._on_toggle = on_toggle
         self._state = "sleeping"
         self._status_line = "Claude спит"
         self._has_update = False
@@ -142,7 +193,12 @@ class TrayController:
         self._hwnd: Optional[int] = None
         self._hicon_cache: dict[tuple[str, bool], int] = {}
         self._temp_icos: list[Path] = []
-        self._popup = StyledTrayPopup(on_show=on_show, on_billing=on_billing, on_quit=on_quit)
+        self._popup = StyledTrayPopup(
+            on_show=on_show,
+            on_billing=on_billing,
+            on_quit=on_quit,
+            on_toggle=on_toggle,
+        )
         self._thread: Optional[threading.Thread] = None
         self._wndproc_ref: Optional[WNDPROC] = None
 
@@ -179,22 +235,63 @@ class TrayController:
         user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         user32.DefWindowProcW.restype = ctypes.c_ssize_t
 
+        def _show_native_fallback_menu(hwnd_owner, px: int, py: int) -> None:
+            hmenu = user32.CreatePopupMenu()
+            if not hmenu:
+                return
+            try:
+                user32.AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, self._status_line)
+                user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                user32.AppendMenuW(hmenu, MF_STRING, 101, "Открыть Компаньона")
+                if self._on_toggle is not None:
+                    tgl_lbl = "Усыпить Claude и туннель" if self._state == "active" else "Запустить Claude"
+                    user32.AppendMenuW(hmenu, MF_STRING, 102, tgl_lbl)
+                user32.AppendMenuW(hmenu, MF_STRING, 103, "Аккаунт и подписка")
+                user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                user32.AppendMenuW(hmenu, MF_STRING, 104, "Закрыть Компаньона (Выход)")
+
+                user32.SetForegroundWindow(hwnd_owner)
+                cmd_id = user32.TrackPopupMenu(
+                    hmenu,
+                    TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                    px,
+                    py,
+                    0,
+                    hwnd_owner,
+                    None,
+                )
+                user32.PostMessageW(hwnd_owner, WM_NULL, 0, 0)
+                if cmd_id == 101:
+                    threading.Thread(target=self._on_show, daemon=True).start()
+                elif cmd_id == 102 and self._on_toggle is not None:
+                    threading.Thread(target=self._on_toggle, daemon=True).start()
+                elif cmd_id == 103:
+                    threading.Thread(target=self._on_billing, daemon=True).start()
+                elif cmd_id == 104:
+                    threading.Thread(target=self._on_quit, daemon=True).start()
+            finally:
+                user32.DestroyMenu(hmenu)
+
         def _wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAYICON:
-                if lparam in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+                ev = int(lparam) & 0xFFFF
+                if ev in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
                     threading.Thread(target=self._on_show, daemon=True).start()
                     return 0
-                if lparam == WM_RBUTTONUP:
+                if ev in (WM_RBUTTONUP, WM_CONTEXTMENU):
                     pt = wintypes.POINT()
                     user32.GetCursorPos(ctypes.byref(pt))
-                    self._popup.popup_at(
-                        pt.x,
-                        pt.y,
-                        self._state,
-                        self._status_line,
-                        has_update=self._has_update,
-                        update_label=self._update_label,
-                    )
+                    if self._popup.is_alive:
+                        self._popup.popup_at(
+                            pt.x,
+                            pt.y,
+                            self._state,
+                            self._status_line,
+                            has_update=self._has_update,
+                            update_label=self._update_label,
+                        )
+                    else:
+                        _show_native_fallback_menu(hwnd, int(pt.x), int(pt.y))
                     return 0
             elif msg == WM_DESTROY:
                 user32.PostQuitMessage(0)

@@ -8,6 +8,7 @@ then installs via UAC and refreshes Firewall + hosts shield in the same session.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -22,7 +23,11 @@ from .firewall import build_killswitch_ps_lines, run_elevated_powershell
 from .launcher import _candidate_executables
 
 CLAUDE_OFFLINE_MSIX_URL = "https://claude.ai/api/desktop/win32/x64/offline/latest/redirect"
-CLAUDE_MSIX_UPDATE_FEED = "https://api.anthropic.com/api/desktop/win32/x64/msix/update"
+CLAUDE_MSIX_LATEST_JSON = "https://api.anthropic.com/api/desktop/win32/x64/msix/latest"
+CLAUDE_MSIX_UPDATE_FEED = (
+    "https://api.anthropic.com/api/desktop/win32/x64/msix/update"
+    "?device_id=00000000-0000-0000-0000-000000000000&version=0.1.0"
+)
 ALLOWED_DOWNLOAD_HOSTS = ("downloads.claude.ai", "claude.ai")
 CHUNK_SIZE = 131072  # 128 KB
 MAX_DOWNLOAD_ATTEMPTS = 6
@@ -65,6 +70,26 @@ def _extract_version(text: str) -> str:
     return m.group(1) if m else ""
 
 
+def _probe_msix_latest_json(opener: urllib.request.OpenerDirector) -> tuple[str, str]:
+    """Query Anthropic's clean JSON endpoint /api/desktop/win32/x64/msix/latest (not gated by Cloudflare)."""
+    req = urllib.request.Request(
+        CLAUDE_MSIX_LATEST_JSON,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with opener.open(req, timeout=15) as resp:
+            raw = resp.read(32768).decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            ver = str(data.get("version") or "").strip()
+            url = str(data.get("url") or "").strip()
+            if url.startswith("https://downloads.claude.ai/") and url.lower().endswith(".msix"):
+                return ver or _extract_version(url), url
+    except Exception:
+        pass
+    return "", ""
+
+
 def _probe_msix_feed(opener: urllib.request.OpenerDirector) -> tuple[str, str]:
     """Query Anthropic's official MSIX update feed via proxy and return (version, msix_url)."""
     req = urllib.request.Request(
@@ -105,15 +130,22 @@ def check_claude_update(local_port: int) -> dict[str, object]:
         urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
     )
 
+    latest_ver, latest_url = _probe_msix_latest_json(opener)
     feed_ver, feed_url = _probe_msix_feed(opener)
     redir_ver, redir_url = "", ""
     probe_err = ""
-    try:
-        redir_ver, redir_url = _probe_offline_redirect(opener)
-    except Exception as exc:
-        probe_err = str(exc)
+    if not latest_url and not feed_url:
+        try:
+            redir_ver, redir_url = _probe_offline_redirect(opener)
+        except Exception as exc:
+            probe_err = str(exc)
 
-    if not feed_ver and not redir_ver:
+    candidates: list[tuple[tuple[int, ...], str, str]] = []
+    for v, u in ((latest_ver, latest_url), (feed_ver, feed_url), (redir_ver, redir_url)):
+        if v:
+            candidates.append((_norm_ver(v), v, u))
+
+    if not candidates:
         return {
             "ok": False,
             "installed_version": installed,
@@ -123,12 +155,8 @@ def check_claude_update(local_port: int) -> dict[str, object]:
             "error": probe_err or "Не удалось получить версию обновления",
         }
 
-    # Pick highest version across both feeds cleanly
-    latest = feed_ver
-    dl_url = feed_url
-    if redir_ver and (not latest or _norm_ver(redir_ver) > _norm_ver(latest)):
-        latest = redir_ver
-        dl_url = redir_url or feed_url
+    candidates.sort(key=lambda item: (item[0], bool(item[2])), reverse=True)
+    _, latest, dl_url = candidates[0]
 
     if not installed:
         return {
@@ -167,7 +195,13 @@ def download_and_install_claude(
         on_progress("Подключаюсь к серверу загрузки через прокси...", 2)
 
     valid_preferred = any(preferred_url.startswith(f"https://{h}/") for h in ALLOWED_DOWNLOAD_HOSTS)
-    target_url = preferred_url if valid_preferred else CLAUDE_OFFLINE_MSIX_URL
+    target_url = preferred_url if valid_preferred else ""
+    if not target_url:
+        # Resolve direct CDN downloads.claude.ai URL via API first (avoids Cloudflare 403 on claude.ai redirect)
+        _, api_url = _probe_msix_latest_json(opener)
+        if not api_url:
+            _, api_url = _probe_msix_feed(opener)
+        target_url = api_url or CLAUDE_OFFLINE_MSIX_URL
 
     try:
         expected_total = 0

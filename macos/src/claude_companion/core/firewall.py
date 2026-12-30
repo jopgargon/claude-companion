@@ -24,6 +24,8 @@ HOSTS_MARKER_END = "# END ClaudeProxyGuard"
 SHIELDED_HOSTS = (
     "claude.ai",
     "www.claude.ai",
+    "api.claude.ai",
+    "a.claude.ai",
     "accounts.anthropic.com",
     "api.anthropic.com",
     "downloads.claude.ai",
@@ -32,6 +34,9 @@ SHIELDED_HOSTS = (
     "console.anthropic.com",
     "portal.anthropic.com",
     "claude.com",
+    "www.claude.com",
+    "auth.claude.com",
+    "releases.claude.com",
 )
 
 # Official Anthropic direct ASN prefixes (AS399358) blocked on non-loopback interfaces

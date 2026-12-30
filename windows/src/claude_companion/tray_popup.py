@@ -12,8 +12,10 @@ import ctypes.wintypes as wintypes
 import queue
 import threading
 import tkinter as tk
-from typing import Callable
+from typing import Callable, Optional
 from PIL import Image, ImageDraw, ImageTk
+
+from .core.diag_log import diag
 
 BG_OUTER = "#010203"
 CARD_BG = "#1E1C18"
@@ -107,6 +109,9 @@ def _make_item_icon(kind: str, color: str, out_px: int = 16) -> Image.Image:
         d.rounded_rectangle((6, 14, 58, 50), radius=9, outline=color, width=5)
         d.line((8, 26, 56, 26), fill=color, width=5)
         d.line((16, 38, 30, 38), fill=color, width=5)
+    elif kind == "toggle":
+        d.ellipse((10, 10, 54, 54), outline=color, width=5)
+        d.polygon([(26, 20), (26, 44), (45, 32)], fill=color)
     elif kind == "quit":
         d.arc((12, 14, 52, 54), start=300, end=240, fill=color, width=5)
         d.line((32, 8, 32, 30), fill=color, width=5)
@@ -122,13 +127,19 @@ class StyledTrayPopup:
         on_show: Callable[[], None],
         on_billing: Callable[[], None],
         on_quit: Callable[[], None],
+        on_toggle: Optional[Callable[[], None]] = None,
     ) -> None:
         self._on_show = on_show
         self._on_billing = on_billing
         self._on_quit = on_quit
+        self._on_toggle = on_toggle
         self._cmd_queue: queue.Queue[tuple[str, object]] = queue.Queue()
-        self._thread = threading.Thread(target=self._run_tk, name="TrayPopupThread", daemon=True)
+        self._thread = threading.Thread(target=self._run_tk_safe, name="TrayPopupThread", daemon=True)
         self._started = False
+
+    @property
+    def is_alive(self) -> bool:
+        return self._started and self._thread.is_alive()
 
     def start(self) -> None:
         if not self._started:
@@ -148,6 +159,12 @@ class StyledTrayPopup:
 
     def stop(self) -> None:
         self._cmd_queue.put(("stop", None))
+
+    def _run_tk_safe(self) -> None:
+        try:
+            self._run_tk()
+        except Exception as exc:
+            diag.exception("TRAY", "Сбой кастомного Tk-меню трея (включён резервный Win32-попап)", exc)
 
     def _run_tk(self) -> None:
         dpi = _enable_per_monitor_dpi_v2()
@@ -170,6 +187,7 @@ class StyledTrayPopup:
         ic_px = max(16, int(round(16 * scale)))
         icons = {
             "open": ImageTk.PhotoImage(_make_item_icon("open", TEXT_MAIN, ic_px)),
+            "toggle": ImageTk.PhotoImage(_make_item_icon("toggle", GREEN, ic_px)),
             "billing": ImageTk.PhotoImage(_make_item_icon("billing", ACCENT, ic_px)),
             "quit": ImageTk.PhotoImage(_make_item_icon("quit", DANGER, ic_px)),
         }
@@ -206,7 +224,7 @@ class StyledTrayPopup:
             text="",
             bg="#1C2733",
             fg="#55B8FF",
-            font=("Segoe UI", 8.5, "bold"),
+            font=("Segoe UI", 8, "bold"),
             anchor="w",
         )
         lbl_update.pack(fill=tk.X)
@@ -224,7 +242,7 @@ class StyledTrayPopup:
         def _hide() -> None:
             root.withdraw()
 
-        def _make_row(icon_key: str, title: str, fg_color: str, callback: Callable[[], None]) -> None:
+        def _make_row(icon_key: str, title: str, fg_color: str, callback: Callable[[], None]) -> tk.Label:
             row = tk.Frame(outer, bg=CARD_BG, padx=8, pady=7, cursor="hand2")
             row.pack(fill=tk.X, pady=1)
 
@@ -251,11 +269,17 @@ class StyledTrayPopup:
                 w.bind("<Enter>", _enter)
                 w.bind("<Leave>", _leave)
                 w.bind("<Button-1>", _click)
+            return tx
 
-        _make_row("open", "Открыть окно", TEXT_MAIN, self._on_show)
+        _make_row("open", "Открыть Компаньона", TEXT_MAIN, self._on_show)
+        lbl_toggle = (
+            _make_row("toggle", "Запустить Claude", TEXT_MAIN, self._on_toggle)
+            if self._on_toggle is not None
+            else None
+        )
         _make_row("billing", "Аккаунт и подписка", TEXT_MAIN, self._on_billing)
         tk.Frame(outer, bg=BORDER, height=1).pack(fill=tk.X, pady=(5, 4))
-        _make_row("quit", "Выход", DANGER, self._on_quit)
+        _make_row("quit", "Закрыть Компаньона (Выход)", DANGER, self._on_quit)
 
         root.bind("<FocusOut>", lambda _e: _hide())
         root.bind("<Escape>", lambda _e: _hide())
@@ -272,12 +296,18 @@ class StyledTrayPopup:
                         if state == "active":
                             dot_canvas.itemconfigure(dot_id, fill=GREEN)
                             lbl_status.configure(text=status_line, fg=GREEN)
+                            if lbl_toggle is not None:
+                                lbl_toggle.configure(text="Усыпить Claude и туннель")
                         elif state == "claude_closed":
                             dot_canvas.itemconfigure(dot_id, fill=AMBER)
                             lbl_status.configure(text="Claude закрыт", fg=AMBER)
+                            if lbl_toggle is not None:
+                                lbl_toggle.configure(text="Открыть Claude снова")
                         else:
                             dot_canvas.itemconfigure(dot_id, fill=TEXT_MUTED)
                             lbl_status.configure(text=status_line, fg=TEXT_MUTED)
+                            if lbl_toggle is not None:
+                                lbl_toggle.configure(text="Запустить Claude")
 
                         if has_update:
                             lbl_update.configure(

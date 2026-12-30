@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Optional
 
+from .diag_log import diag
+
 
 @dataclass(frozen=True)
 class CompanionEvent:
@@ -42,7 +44,7 @@ class NotificationCenter:
         self._dismissed_update_versions: set[str] = set()
 
     def record(self, level: str, title: str, detail: str = "") -> CompanionEvent:
-        """Append a timestamped event to the in-memory activity log."""
+        """Append a timestamped event to the in-memory activity log and persistent companion.log."""
         ev = CompanionEvent(
             ts=datetime.now().strftime("%H:%M:%S"),
             level=level,
@@ -51,6 +53,7 @@ class NotificationCenter:
         )
         with self._lock:
             self._events.appendleft(ev)
+        diag.log(level, "EVENT", title, detail)
         return ev
 
     def set_notice(self, notice: ActiveNotice) -> None:

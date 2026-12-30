@@ -15,11 +15,19 @@ def find_claude_code_binaries() -> tuple[str, ...]:
 
     if appdata:
         roots.append(Path(appdata) / "Claude" / "claude-code")
+        roots.append(Path(appdata) / "Claude" / "claude-code-vm")
     if localappdata:
         roots.append(Path(localappdata) / "Claude" / "claude-code")
+        roots.append(Path(localappdata) / "Claude-Data" / "claude-code")
+        roots.append(Path(localappdata) / "Claude-Data" / "claude-code-vm")
+        roots.append(Path(localappdata) / "Claude-3p" / "claude-code")
+        roots.append(Path(localappdata) / "Claude-3p" / "claude-code-vm")
+        roots.append(Path(localappdata) / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "Claude-Data" / "claude-code")
+        roots.append(Path(localappdata) / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Roaming" / "Claude" / "claude-code")
         roots.append(Path(localappdata) / "AnthropicClaude")
     if userprofile:
         roots.append(Path(userprofile) / ".local" / "bin")
+        roots.append(Path(userprofile) / ".local" / "share" / "claude")
 
     found: list[str] = []
     seen_lower: set[str] = set()
@@ -43,7 +51,13 @@ def is_claude_code_cli_path(exe_path: str, cmd_line: str = "") -> bool:
     """Return True if process belongs to Claude Code CLI rather than Electron Claude Desktop."""
     p_low = (exe_path or "").strip().lower().replace("/", "\\")
     c_low = (cmd_line or "").strip().lower().replace("/", "\\")
-    markers = ("\\claude\\claude-code\\", "\\.local\\bin\\claude.exe", "\\anthropicclaude\\")
+    markers = (
+        "\\claude-code\\",
+        "\\claude-code-vm\\",
+        "\\.local\\bin\\claude.exe",
+        "\\.local\\share\\claude\\",
+        "\\anthropicclaude\\",
+    )
     return any(m in p_low or m in c_low for m in markers)
 
 

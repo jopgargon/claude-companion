@@ -1,13 +1,15 @@
-"""Native Xray-core VLESS (XHTTP / TCP Vision + Reality) client controller for macOS.
+"""Native Xray-core VLESS (XHTTP / SplitHTTP / TCP Vision / gRPC / WS + Reality / TLS) client controller for macOS.
 
 Parses vless:// URIs and runs the bundled macOS xray binary headlessly
 bound strictly to 127.0.0.1:<local_port> as an HTTP/HTTPS proxy.
+Automatically detects Xray-core v26+ (flat outbound settings) vs legacy Xray (settings.vnext).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -31,10 +33,16 @@ class VlessProfile:
     sni: str
     pbk: str
     sid: str
+    spx: str
     fp: str
-    network: str  # "xhttp" | "raw" | "tcp" | "ws" | "grpc"
+    alpn: str
+    encryption: str
+    network: str  # "xhttp" | "raw" | "tcp" | "ws" | "grpc" | "httpupgrade"
     path: str
+    host_header: str
+    service_name: str
     mode: str
+    extra: str
     flow: str
     remark: str
 
@@ -45,6 +53,9 @@ class VlessCheckResult:
     external_ip: str = ""
     latency_ms: int = 0
     error: str = ""
+
+
+_XRAY_FLAT_SCHEMA_CACHE: dict[str, bool] = {}
 
 
 def is_vless_uri(raw: str) -> bool:
@@ -71,12 +82,20 @@ def parse_vless_uri(raw: str) -> VlessProfile:
 
     security = _q("security", "reality").lower()
     sni = _q("sni") or _q("serverName")
-    pbk = _q("pbk")
-    sid = _q("sid")
-    fp = _q("fp", "chrome")
+    pbk = _q("pbk") or _q("publicKey")
+    sid = _q("sid") or _q("shortId")
+    spx = _q("spx") or _q("spiderX")
+    fp = _q("fp") or _q("fingerprint") or "chrome"
+    alpn = _q("alpn")
+    encryption = _q("encryption", "none") or "none"
     net_type = _q("type", "tcp").lower()
+    if net_type == "splithttp":
+        net_type = "xhttp"
     path = _q("path", "/")
+    host_header = _q("host")
+    service_name = _q("serviceName")
     mode = _q("mode", "auto")
+    extra = _q("extra")
     flow = _q("flow", "")
     remark = unquote(parsed.fragment or "").strip() or f"{host}:{port}"
 
@@ -91,10 +110,16 @@ def parse_vless_uri(raw: str) -> VlessProfile:
         sni=sni,
         pbk=pbk,
         sid=sid,
+        spx=spx,
         fp=fp,
+        alpn=alpn,
+        encryption=encryption,
         network=net_type,
         path=path,
+        host_header=host_header,
+        service_name=service_name,
         mode=mode,
+        extra=extra,
         flow=flow,
         remark=remark,
     )
@@ -106,7 +131,6 @@ def find_xray_binary() -> Path:
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             candidates.append(Path(meipass) / "vendor" / "xray" / "xray")
-        # PyInstaller macOS .app Contents/Frameworks or Contents/Resources
         exe_dir = Path(sys.executable).resolve().parent
         candidates.append(exe_dir / "vendor" / "xray" / "xray")
         candidates.append(exe_dir.parent / "Resources" / "vendor" / "xray" / "xray")
@@ -128,13 +152,55 @@ def find_xray_binary() -> Path:
     raise FileNotFoundError("Не найден встроенный бинарник xray для macOS (vendor/xray/xray).")
 
 
-def build_xray_client_config(profile: VlessProfile, listen_port: int) -> dict:
-    user_obj: dict = {
-        "id": profile.uuid,
-        "encryption": "none",
-    }
-    if profile.flow and profile.network in ("tcp", "raw"):
-        user_obj["flow"] = profile.flow
+def _uses_flat_vless_outbound(xray_bin: Path) -> bool:
+    key = str(xray_bin)
+    if key in _XRAY_FLAT_SCHEMA_CACHE:
+        return _XRAY_FLAT_SCHEMA_CACHE[key]
+    flat = True
+    try:
+        res = subprocess.run([key, "version"], capture_output=True, text=True, timeout=3)
+        m = re.search(r"Xray\s+(\d+)\.(\d+)", res.stdout or "")
+        if m:
+            flat = int(m.group(1)) >= 26
+    except Exception:
+        flat = True
+    _XRAY_FLAT_SCHEMA_CACHE[key] = flat
+    return flat
+
+
+def build_xray_client_config(
+    profile: VlessProfile,
+    listen_port: int,
+    *,
+    flat_outbound: bool = True,
+) -> dict:
+    flow_val = profile.flow if (profile.flow and profile.network in ("tcp", "raw")) else ""
+
+    if flat_outbound:
+        vless_settings: dict = {
+            "address": profile.host,
+            "port": profile.port,
+            "id": profile.uuid,
+            "encryption": profile.encryption or "none",
+        }
+        if flow_val:
+            vless_settings["flow"] = flow_val
+    else:
+        user_obj: dict = {
+            "id": profile.uuid,
+            "encryption": profile.encryption or "none",
+        }
+        if flow_val:
+            user_obj["flow"] = flow_val
+        vless_settings = {
+            "vnext": [
+                {
+                    "address": profile.host,
+                    "port": profile.port,
+                    "users": [user_obj],
+                }
+            ]
+        }
 
     stream: dict = {
         "network": "raw" if profile.network == "tcp" else profile.network,
@@ -142,27 +208,49 @@ def build_xray_client_config(profile: VlessProfile, listen_port: int) -> dict:
     }
 
     if profile.network == "xhttp":
-        stream["xhttpSettings"] = {
+        xhttp_cfg: dict = {
             "path": profile.path or "/",
             "mode": profile.mode or "auto",
         }
+        if profile.host_header:
+            xhttp_cfg["host"] = profile.host_header
+        if profile.extra:
+            try:
+                parsed_extra = json.loads(profile.extra)
+                if isinstance(parsed_extra, dict):
+                    xhttp_cfg["extra"] = parsed_extra
+            except Exception:
+                pass
+        stream["xhttpSettings"] = xhttp_cfg
     elif profile.network == "ws":
-        stream["wsSettings"] = {"path": profile.path or "/"}
+        ws_cfg: dict = {"path": profile.path or "/"}
+        if profile.host_header:
+            ws_cfg["host"] = profile.host_header
+        stream["wsSettings"] = ws_cfg
+    elif profile.network == "grpc":
+        stream["grpcSettings"] = {"serviceName": profile.service_name or ""}
+    elif profile.network == "httpupgrade":
+        hu_cfg: dict = {"path": profile.path or "/"}
+        if profile.host_header:
+            hu_cfg["host"] = profile.host_header
+        stream["httpupgradeSettings"] = hu_cfg
 
     if profile.security == "reality":
         stream["realitySettings"] = {
-            "show": False,
             "fingerprint": profile.fp or "chrome",
             "serverName": profile.sni,
             "publicKey": profile.pbk,
             "shortId": profile.sid,
-            "spiderX": "",
+            "spiderX": profile.spx or "",
         }
     elif profile.security == "tls":
-        stream["tlsSettings"] = {
+        tls_cfg: dict = {
             "serverName": profile.sni or profile.host,
             "fingerprint": profile.fp or "chrome",
         }
+        if profile.alpn:
+            tls_cfg["alpn"] = [a.strip() for a in profile.alpn.split(",") if a.strip()]
+        stream["tlsSettings"] = tls_cfg
 
     return {
         "log": {"loglevel": "none"},
@@ -179,18 +267,9 @@ def build_xray_client_config(profile: VlessProfile, listen_port: int) -> dict:
             {
                 "tag": "vless-out",
                 "protocol": "vless",
-                "settings": {
-                    "vnext": [
-                        {
-                            "address": profile.host,
-                            "port": profile.port,
-                            "users": [user_obj],
-                        }
-                    ]
-                },
+                "settings": vless_settings,
                 "streamSettings": stream,
             },
-            {"tag": "block", "protocol": "blackhole"},
         ],
     }
 
@@ -214,6 +293,22 @@ def _wait_local_port(port: int, proc: subprocess.Popen, timeout: float = 5.0) ->
     return False
 
 
+def _read_xray_failure_output(proc: subprocess.Popen) -> str:
+    out = ""
+    if proc.stdout:
+        try:
+            out = proc.stdout.read().decode("utf-8", errors="replace").strip()
+        except Exception:
+            pass
+    if not out:
+        return "неизвестная ошибка запуска xray"
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if "failed to" in ln.lower() or "error" in ln.lower():
+            return ln[-240:]
+    return lines[-1][-240:] if lines else out[-240:]
+
+
 def check_vless_health(profile: VlessProfile) -> VlessCheckResult:
     """Spin up a temporary xray probe on an ephemeral loopback port and verify egress IP."""
     try:
@@ -222,7 +317,8 @@ def check_vless_health(profile: VlessProfile) -> VlessCheckResult:
         return VlessCheckResult(ok=False, error=str(exc))
 
     probe_port = _pick_free_port()
-    cfg = build_xray_client_config(profile, probe_port)
+    flat = _uses_flat_vless_outbound(xray_bin)
+    cfg = build_xray_client_config(profile, probe_port, flat_outbound=flat)
 
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(cfg, tf)
@@ -232,17 +328,26 @@ def check_vless_health(profile: VlessProfile) -> VlessCheckResult:
     try:
         proc = subprocess.Popen(
             [str(xray_bin), "run", "-c", str(cfg_path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         )
         if not _wait_local_port(probe_port, proc, timeout=5.0):
-            err_out = ""
-            if proc.stderr:
-                try:
-                    err_out = proc.stderr.read().decode("utf-8", errors="replace").strip()[-180:]
-                except Exception:
-                    pass
-            return VlessCheckResult(ok=False, error=f"Xray не запустился: {err_out or 'ошибка конфига'}")
+            err_out = _read_xray_failure_output(proc)
+            if "vnext" in err_out or "unknown field" in err_out.lower():
+                cfg_alt = build_xray_client_config(profile, probe_port, flat_outbound=not flat)
+                cfg_path.write_text(json.dumps(cfg_alt), encoding="utf-8")
+                _XRAY_FLAT_SCHEMA_CACHE[str(xray_bin)] = not flat
+                proc = subprocess.Popen(
+                    [str(xray_bin), "run", "-c", str(cfg_path)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+                if not _wait_local_port(probe_port, proc, timeout=5.0):
+                    err_out = _read_xray_failure_output(proc)
+                else:
+                    err_out = ""
+            if err_out:
+                return VlessCheckResult(ok=False, error=f"Xray не запустился: {err_out}")
 
         t0 = time.perf_counter()
         proxy_url = f"http://127.0.0.1:{probe_port}"
@@ -253,7 +358,7 @@ def check_vless_health(profile: VlessProfile) -> VlessCheckResult:
             "http://api.ipify.org",
             headers={"User-Agent": "ClaudeCompanionMac/2.0", "Connection": "close"},
         )
-        with opener.open(req, timeout=12) as resp:
+        with opener.open(req, timeout=14) as resp:
             ip = resp.read(128).decode("utf-8", errors="replace").strip()
         latency = int((time.perf_counter() - t0) * 1000)
         if not ip:
@@ -288,7 +393,8 @@ class XrayVlessController:
     def start(self, profile: VlessProfile, local_port: int) -> None:
         self.stop()
         xray_bin = find_xray_binary()
-        cfg = build_xray_client_config(profile, local_port)
+        flat = _uses_flat_vless_outbound(xray_bin)
+        cfg = build_xray_client_config(profile, local_port, flat_outbound=flat)
 
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
             json.dump(cfg, tf)
@@ -296,13 +402,14 @@ class XrayVlessController:
 
         proc = subprocess.Popen(
             [str(xray_bin), "run", "-c", str(cfg_path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         )
         if not _wait_local_port(local_port, proc, timeout=5.0):
+            err_out = _read_xray_failure_output(proc)
             proc.terminate()
             cfg_path.unlink(missing_ok=True)
-            raise RuntimeError(f"Не удалось поднять VLESS на 127.0.0.1:{local_port}")
+            raise RuntimeError(f"Не удалось поднять VLESS на 127.0.0.1:{local_port}: {err_out}")
 
         with self._lock:
             self._proc = proc

@@ -52,8 +52,10 @@ def is_claude_code_cli_path(exe_path: str, cmd_line: str = "") -> bool:
     if ".app/contents/macos/" in c_low or ".app/contents/frameworks/" in c_low:
         return False
     markers = (
-        "/claude/claude-code/",
+        "/claude-code/",
+        "/claude-code-vm/",
         "/.local/bin/claude",
+        "/.local/share/claude/",
         "/homebrew/bin/claude",
         "/usr/local/bin/claude",
         "/@anthropic-ai/claude-code",

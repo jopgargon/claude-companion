@@ -51,9 +51,12 @@ def main() -> None:
         url=ui_index.as_uri(),
         js_api=bridge,
         width=408,
-        height=660,
+        height=524,
         resizable=False,
-        background_color="#1A1916",
+        frameless=True,
+        easy_drag=False,
+        shadow=True,
+        background_color="#1D1916",
     )
 
     def on_show() -> None:

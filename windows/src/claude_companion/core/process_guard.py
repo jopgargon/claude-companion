@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .claude_code_guard import is_claude_code_cli_path, is_claude_desktop_process
+from .diag_log import diag
 
 TH32CS_SNAPPROCESS = 0x00000002
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
@@ -98,7 +99,7 @@ def inspect_claude_processes(local_port: int) -> ClaudeProcessSnapshot:
 
     ps_cmd = (
         "Get-CimInstance Win32_Process -Filter \"Name = 'claude.exe'\" | "
-        "Select-Object ProcessId, ExecutablePath, CommandLine | ConvertTo-Json -Compress"
+        "Select-Object ProcessId, ParentProcessId, ExecutablePath, CommandLine | ConvertTo-Json -Compress"
     )
     try:
         res = subprocess.run(
@@ -115,18 +116,16 @@ def inspect_claude_processes(local_port: int) -> ClaudeProcessSnapshot:
     except Exception:
         return ClaudeProcessSnapshot(all_pids=pids)
 
-    rows = parsed if isinstance(parsed, list) else [parsed]
+    rows = [r for r in (parsed if isinstance(parsed, list) else [parsed]) if isinstance(r, dict)]
     expected_flag = f"--proxy-server=http://127.0.0.1:{local_port}".lower()
     desktop_pids: list[int] = []
-    main_pids: list[int] = []
-    unproxied: list[int] = []
+    candidate_mains: list[tuple[int, int, str]] = []
     code_cli_pids: list[int] = []
     exe_paths: list[str] = []
 
     for row in rows:
-        if not isinstance(row, dict):
-            continue
         pid = int(row.get("ProcessId") or 0)
+        ppid = int(row.get("ParentProcessId") or 0)
         cmd = str(row.get("CommandLine") or "")
         exe = str(row.get("ExecutablePath") or "").strip()
         if exe and exe not in exe_paths:
@@ -145,14 +144,52 @@ def inspect_claude_processes(local_port: int) -> ClaudeProcessSnapshot:
             desktop_pids.append(pid)
 
         cmd_low = cmd.lower()
-        # Chromium child processes always carry --type= (renderer, gpu-process, utility, crashpad-handler)
-        if "--type=" in cmd_low or "--utility-sub-type=" in cmd_low:
+        # Chromium/Electron child & utility workers carry --type=, --utility-sub-type=,
+        # or worker script entrypoints inside app.asar / ELECTRON_RUN_AS_NODE
+        if (
+            "--type=" in cmd_low
+            or "--utility-sub-type=" in cmd_low
+            or "crashpad-handler" in cmd_low
+            or "app.asar" in cmd_low
+        ):
             continue
 
         if pid:
-            main_pids.append(pid)
-            if expected_flag not in cmd_low:
-                unproxied.append(pid)
+            candidate_mains.append((pid, ppid, cmd_low))
+
+    desktop_pid_set = set(desktop_pids)
+    proxied_desktop_pids = {
+        pid for pid, _, cmd_low in candidate_mains if expected_flag in cmd_low
+    }
+
+    main_pids: list[int] = []
+    unproxied: list[int] = []
+    for pid, ppid, cmd_low in candidate_mains:
+        # Ignore child processes whose parent is already a running Claude Desktop process
+        if ppid and ppid in desktop_pid_set and ppid != pid:
+            continue
+        main_pids.append(pid)
+        if expected_flag not in cmd_low:
+            # During Claude 19.x MSIX ClaudeDirect (--second-entry) handoff or transient
+            # second-instance forwarding, if a proxied main PID is already alive, don't kill it
+            if proxied_desktop_pids:
+                diag.info(
+                    "PROC",
+                    f"Игнорирую переходный процесс PID={pid} (PPID={ppid}) без флага прокси, т.к. проксированный main PID={sorted(proxied_desktop_pids)} активен",
+                    cmd_low[:220],
+                )
+                continue
+            diag.warn(
+                "PROC",
+                f"Обнаружен не-проксированный main PID={pid} (PPID={ppid})",
+                cmd_low[:240],
+            )
+            unproxied.append(pid)
+
+    diag.info(
+        "PROC",
+        f"Снимок claude.exe: всего={len(pids)} desktop={len(desktop_pids)} main={list(main_pids)} unproxied={list(unproxied)} code_cli={list(code_cli_pids)}",
+    )
 
     return ClaudeProcessSnapshot(
         all_pids=pids,

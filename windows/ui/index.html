@@ -7,179 +7,294 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <main class="shell">
-    <!-- Top bar: minimal VPN brand + status pill -->
-    <header class="topbar">
-      <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 2.5L14.2 8.8L20.5 6.8L16.3 12L20.5 17.2L14.2 15.2L12 21.5L9.8 15.2L3.5 17.2L7.7 12L3.5 6.8L9.8 8.8L12 2.5Z" fill="currentColor" />
+  <main id="shell-root" class="shell">
+    <!-- Single Unified 16-Bit Window Header: Mini Clawd Icon + CLAUDE COMPANION [v2.0.1] + Grip + [─] [✕] -->
+    <header class="arc-sys-titlebar">
+      <div class="arc-sys-drag-zone pywebview-drag-region">
+        <svg class="arc-sys-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="3" y="2" width="10" height="8" fill="#1B120E" />
+          <rect x="2" y="3" width="12" height="7" fill="#E07A58" />
+          <rect x="3" y="3" width="10" height="1" fill="#F49E80" />
+          <rect x="10" y="4" width="2" height="2" fill="#FFD2C2" />
+          <rect x="1" y="6" width="2" height="2" fill="#E07A58" />
+          <rect x="13" y="6" width="2" height="2" fill="#E07A58" />
+          <rect x="3" y="10" width="2" height="4" fill="#C05B3B" />
+          <rect x="6" y="10" width="2" height="4" fill="#E07A58" />
+          <rect x="9" y="10" width="2" height="4" fill="#C05B3B" />
+          <rect x="11" y="10" width="2" height="4" fill="#E07A58" />
+          <rect x="5" y="5" width="1.5" height="2.5" fill="#1B120E" />
+          <rect x="9.5" y="5" width="1.5" height="2.5" fill="#1B120E" />
         </svg>
-        <span class="brand-name">Claude Companion</span>
+        <span class="brand-name">CLAUDE COMPANION</span>
+        <span id="app-version-tag" class="app-ver-tag">[v2.0.1]</span>
+        <div class="arc-sys-grip" aria-hidden="true"></div>
       </div>
-      <div id="status-pill" class="status-pill is-sleeping">
-        <span class="status-dot"></span>
-        <span id="status-pill-text">Отключено</span>
+
+      <div class="arc-win-ctrls">
+        <button id="win-min-btn" class="arc-win-btn" type="button" title="Свернуть окно">─</button>
+        <button id="win-close-btn" class="arc-win-btn is-close" type="button" title="Скрыть в системный трей">✕</button>
       </div>
     </header>
 
-    <!-- Hero: step-by-step speech bubble + clickable VPN mascot ring + progress bar -->
-    <section class="hero">
-      <div id="speech-bubble" class="speech-bubble is-hidden" role="region" aria-live="polite">
-        <p id="bubble-text" class="bubble-text"></p>
-        <div id="bubble-actions" class="bubble-actions is-hidden">
-          <button id="bubble-primary-btn" class="bubble-cta" type="button"></button>
-          <button id="bubble-secondary-btn" class="bubble-secondary is-hidden" type="button"></button>
-        </div>
-      </div>
-
-      <button id="mascot-btn" class="mascot-ring is-sleeping" type="button" aria-label="Запустить или остановить Claude">
-        <svg class="ring-track" viewBox="0 0 220 220" aria-hidden="true">
-          <circle class="ring-bg" cx="110" cy="110" r="102" />
-          <circle class="ring-progress" cx="110" cy="110" r="102" />
-        </svg>
-        <div id="mascot-stage" class="mascot-stage"></div>
-      </button>
-
-      <h1 id="hero-title" class="hero-title">Claude спит</h1>
-      <p id="hero-subtitle" class="hero-subtitle">Нажми на Антропика, чтобы включить защиту и запустить Claude</p>
-
-      <div id="install-progress-wrap" class="progress-wrap is-hidden">
-        <div class="progress-track">
-          <div id="install-progress-bar" class="progress-bar"></div>
-        </div>
-        <span id="install-progress-pct" class="progress-pct">0%</span>
-      </div>
-
-      <div id="event-wrap" class="event-wrap">
-        <button id="ticker-btn" class="event-ticker" type="button" title="Журнал событий Компаньона">
-          <span id="ticker-dot" class="ticker-dot is-info"></span>
-          <span id="ticker-text" class="ticker-text">Ожидание запуска...</span>
-          <svg class="ticker-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-        <div id="event-popover" class="event-popover is-hidden">
-          <div class="event-popover-hdr">
-            <span>События Компаньона</span>
-            <span id="version-badge" class="version-badge"></span>
+    <div class="arc-body">
+      <!-- Notice, pixel diorama and connection status -->
+      <section id="hero-section" class="hero">
+        <div id="speech-bubble" class="speech-bubble px-notched is-hidden" role="region" aria-live="polite">
+          <p id="bubble-text" class="bubble-text"></p>
+          <div id="bubble-actions" class="bubble-actions is-hidden">
+            <button id="bubble-primary-btn" class="bubble-cta" type="button"></button>
+            <button id="bubble-secondary-btn" class="bubble-secondary is-hidden" type="button"></button>
           </div>
-          <div id="event-list" class="event-list"></div>
         </div>
-      </div>
-    </section>
 
-    <!-- Bottom: format hint labels + single input field + Apply/Padlock + Account/Billing -->
-    <section class="proxy-panel">
-      <div class="format-hints">
-        <span class="hints-caption">Формат подключения:</span>
+        <button id="mascot-btn" class="crt-bezel is-sleeping" type="button" aria-label="Запустить или остановить Claude" title="Нажми на экран, чтобы запустить или усыпить туннель и Claude">
+          <div id="mascot-stage" class="mascot-stage"></div>
+        </button>
 
-        <div class="hint-chip">
-          <span>Прокси</span>
-          <svg class="hint-q" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3" />
-            <path d="M6.6 6.3C6.6 5.4 7.3 4.8 8.1 4.8C8.9 4.8 9.5 5.3 9.5 6.1C9.5 6.8 8.9 7.2 8.3 7.6C8 7.8 7.9 8.1 7.9 8.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-            <circle cx="7.95" cy="10.9" r="0.75" fill="currentColor" />
-          </svg>
-          <div class="hint-popover">
-            <div class="popover-title">Обычный Прокси (HTTP / SOCKS5)</div>
-            <div class="popover-code">ip:port:login:pass</div>
-            <div class="popover-code">login:pass@ip:port</div>
-            <div class="popover-code">socks5://login:pass@ip:port</div>
-            <div class="popover-warn">
-              Важно: покупные прокси часто блокируют платёжные формы (Stripe и банки). Для оплаты подписки надёжнее использовать VLESS.
+        <div class="arc-dialog">
+          <div id="hero-title" class="arc-status-row arc-tunnel-line">
+            <div class="arc-status-cell" id="hero-title-message">Туннель в режиме ожидания запуска</div>
+            <div id="hero-tunnel-state" class="arc-status-cell arc-status-secondary arc-tunnel-state is-hidden">
+              <span class="arc-status-label">Статус:</span>
+              <span id="hero-tunnel-state-value"></span>
+            </div>
+          </div>
+          <div id="hero-subtitle" class="arc-status-row arc-ip-line">
+            <div class="arc-status-cell">
+              <span id="hero-address-label" class="arc-status-label">IP:</span>
+              <span id="hero-address-value">не подключён</span>
+            </div>
+            <div id="hero-latency" class="arc-status-cell arc-status-secondary">
+              <span class="arc-status-label">Задержка:</span>
+              <span id="hero-latency-value" class="arc-latency-value">ожидание</span>
+            </div>
+          </div>
+
+          <div id="install-progress-wrap" class="progress-wrap is-hidden">
+            <div class="progress-track">
+              <div id="install-progress-bar" class="progress-bar"></div>
+            </div>
+            <span id="install-progress-pct" class="progress-pct">0%</span>
+          </div>
+
+          <div id="event-wrap" class="event-wrap">
+            <button id="ticker-btn" class="event-ticker" type="button" title="Журнал событий Компаньона">
+              <span class="ticker-arrow">▸</span>
+              <span id="ticker-dot" class="ticker-dot is-info"></span>
+              <span id="ticker-text" class="ticker-text">ОЖИДАНИЕ ЗАПУСКА...</span>
+              <span class="arc-cursor" aria-hidden="true"></span>
+              <svg class="px-svg ticker-chevron" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <rect x="2" y="4" width="2" height="2" />
+                <rect x="4" y="6" width="4" height="2" />
+                <rect x="8" y="4" width="2" height="2" />
+              </svg>
+            </button>
+
+            <div id="event-popover" class="event-popover px-notched is-hidden">
+              <div class="event-popover-hdr">
+                <span>СОБЫТИЯ КОМПАНЬОНА</span>
+                <span id="version-badge" class="version-badge"></span>
+              </div>
+              <div id="event-list" class="event-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Proxy / VLESS Control Panel -->
+      <section class="proxy-panel">
+        <div class="format-hints">
+          <span class="hints-caption">ФОРМАТ:</span>
+
+          <div class="hint-chip">
+            <span>ПРОКСИ</span>
+            <span class="hint-q">?</span>
+            <div class="hint-popover px-notched">
+              <div class="popover-title">Обычный Прокси (HTTP / SOCKS5)</div>
+              <div class="popover-code">ip:port:login:pass</div>
+              <div class="popover-code">login:pass@ip:port</div>
+              <div class="popover-code">socks5://login:pass@ip:port</div>
+              <div class="popover-warn">
+                Важно: покупные прокси часто блокируют платёжные формы (Stripe и банки). Для оплаты подписки надёжнее использовать VLESS.
+              </div>
+            </div>
+          </div>
+
+          <div class="hint-chip">
+            <span>VLESS</span>
+            <span class="hint-q">?</span>
+            <div class="hint-popover px-notched is-right">
+              <div class="popover-title">Прямой VLESS (свой VPS)</div>
+              <div class="popover-code">vless://uuid@ip:port?security=reality&amp;...</div>
+              <div class="popover-note">
+                Вставляй ссылку vless:// целиком как есть (поддерживаются XHTTP и TCP Vision Reality). Сторонние программы не нужны, оплата Stripe работает без ограничений.
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="hint-chip">
-          <span>VLESS</span>
-          <svg class="hint-q" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3" />
-            <path d="M6.6 6.3C6.6 5.4 7.3 4.8 8.1 4.8C8.9 4.8 9.5 5.3 9.5 6.1C9.5 6.8 8.9 7.2 8.3 7.6C8 7.8 7.9 8.1 7.9 8.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-            <circle cx="7.95" cy="10.9" r="0.75" fill="currentColor" />
-          </svg>
-          <div class="hint-popover is-right">
-            <div class="popover-title">Прямой VLESS (свой VPS)</div>
-            <div class="popover-code">vless://uuid@ip:port?security=reality&amp;...</div>
-            <div class="popover-note">
-              Вставляй ссылку vless:// целиком как есть (поддерживаются XHTTP и TCP Vision Reality). Сторонние программы не нужны, оплата Stripe работает без ограничений.
-            </div>
+        <div class="proxy-row">
+          <div id="input-wrap" class="input-wrap">
+            <span class="input-chevron" aria-hidden="true">❯</span>
+            <input
+              id="proxy-input"
+              class="proxy-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="ip:port:login:pass или vless://..."
+            />
           </div>
-        </div>
-      </div>
 
-      <div class="proxy-row">
-        <div id="input-wrap" class="input-wrap">
-          <svg class="input-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5" />
-            <ellipse cx="10" cy="10" rx="3.4" ry="7.5" stroke="currentColor" stroke-width="1.4" />
-            <path d="M2.8 10H17.2" stroke="currentColor" stroke-width="1.4" />
-          </svg>
-          <input
-            id="proxy-input"
-            class="proxy-input"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="ip:port:login:pass или vless://..."
-          />
-        </div>
+          <button id="apply-btn" class="arc-btn test-btn" type="button">
+            <svg class="px-svg test-icon" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <rect x="1" y="6" width="2" height="2" />
+              <rect x="3" y="8" width="2" height="2" />
+              <rect x="5" y="6" width="2" height="2" />
+              <rect x="7" y="4" width="2" height="2" />
+              <rect x="9" y="2" width="2" height="2" />
+            </svg>
+            <span id="apply-btn-label">ПРИМЕНИТЬ</span>
+          </button>
 
-        <button id="apply-btn" class="test-btn" type="button">
-          <svg class="test-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M3.5 10.5L7.8 14.8L16.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <button id="lock-btn" class="arc-btn lock-btn is-hidden" type="button" title="Закреплено. Нажми на замочек, чтобы сменить прокси или VLESS">
+            <svg class="px-svg lock-svg" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <g class="lock-shackle">
+                <rect x="4" y="1" width="4" height="1" />
+                <rect x="3" y="2" width="1" height="3" />
+                <rect x="8" y="2" width="1" height="3" />
+              </g>
+              <rect x="2" y="5" width="8" height="6" />
+              <rect x="5" y="7" width="2" height="2" fill="#121A14" />
+            </svg>
+          </button>
+        </div>
+        <div id="proxy-feedback" class="proxy-feedback is-hidden" aria-live="polite"></div>
+
+        <button id="billing-btn" class="arc-btn billing-btn" type="button">
+          <svg class="px-svg billing-icon" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+            <rect x="1" y="2" width="10" height="8" />
+            <rect x="2" y="4" width="8" height="1" fill="#1D1916" />
+            <rect x="2" y="7" width="3" height="1" fill="#1D1916" />
           </svg>
-          <span id="apply-btn-label">Применить</span>
+          <span id="billing-btn-label">АККАУНТ И ПОДПИСКА (ПРОКСИ-БРАУЗЕР)</span>
+        </button>
+      </section>
+
+      <!-- 4-Key 16-Bit Tactile Footer -->
+      <footer class="footer">
+        <button id="fw-btn" class="arc-key fw-link" type="button" title="Управление блокировкой домашнего интернета и hosts-щитом">
+          <svg class="px-svg fw-icon" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+            <rect x="2" y="1" width="8" height="2" />
+            <rect x="2" y="3" width="8" height="4" />
+            <rect x="3" y="7" width="6" height="2" />
+            <rect x="5" y="9" width="2" height="2" />
+          </svg>
+          <span id="fw-text">ЩИТ</span>
         </button>
 
-        <button id="lock-btn" class="lock-btn is-hidden" type="button" title="Закреплено. Нажми на замочек, чтобы сменить прокси или VLESS">
-          <svg class="lock-svg" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-            <path class="lock-shackle" d="M7.2 9.5V6.8C7.2 4.6 8.9 2.9 11 2.9C13.1 2.9 14.8 4.6 14.8 6.8V9.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-            <rect x="4.8" y="9.5" width="12.4" height="9.6" rx="2.6" fill="#201E1A" stroke="currentColor" stroke-width="1.65" />
-            <circle cx="11" cy="13.8" r="1.35" fill="currentColor" />
-            <path d="M11 14.9V16.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        <button id="clean-btn" class="arc-key fw-link" type="button" title="Очистить старые следы и ID устройства (сохранив чаты и MCP)">
+          <svg class="px-svg fw-icon" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <rect x="6" y="1" width="2" height="5" fill="#63C7FF" />
+            <rect x="3" y="6" width="7" height="2" fill="#63C7FF" />
+            <rect x="2" y="8" width="8" height="3" fill="#E5A93C" />
           </svg>
+          <span>СБРОС</span>
+        </button>
+
+        <button id="reinstall-btn" class="arc-key fw-link" type="button" title="Проверить и установить свежую версию Claude через туннель">
+          <svg class="px-svg fw-icon" viewBox="0 0 12 12" fill="#FFC14D" aria-hidden="true">
+            <rect x="5" y="1" width="2" height="6" />
+            <rect x="3" y="5" width="6" height="2" />
+            <rect x="2" y="9" width="8" height="2" />
+          </svg>
+          <span id="reinstall-label">ОБНОВ</span>
+          <span id="update-dot" class="update-dot is-hidden" title="Доступно обновление Claude!"></span>
+        </button>
+
+        <button id="log-btn" class="arc-key fw-link" type="button" title="Открыть диагностический лог и сохранить файл для отправки">
+          <svg class="px-svg fw-icon" viewBox="0 0 12 12" fill="#F49E80" aria-hidden="true">
+            <rect x="2" y="1" width="8" height="10" />
+            <rect x="4" y="3" width="4" height="1" fill="#1D1916" />
+            <rect x="4" y="5" width="4" height="1" fill="#1D1916" />
+            <rect x="4" y="7" width="3" height="1" fill="#1D1916" />
+          </svg>
+          <span>ЛОГ</span>
+        </button>
+      </footer>
+    </div>
+
+    <!-- Full-window 16-Bit Diagnostic Log Viewer & Export Modal -->
+    <div id="log-modal" class="log-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="log-modal-title">
+      <div class="log-card px-notched">
+        <div class="log-hdr">
+          <div class="log-title-wrap">
+            <span id="log-modal-title" class="log-title">ДИАГНОСТИЧЕСКИЙ ЛОГ</span>
+            <span class="log-sub">Пароли и ключи VLESS скрыты автоматически</span>
+          </div>
+          <button id="log-close-btn" class="log-icon-btn" type="button" title="Закрыть окно лога">✕</button>
+        </div>
+
+        <pre id="log-output" class="log-output">Загрузка журнала...</pre>
+
+        <div id="log-status" class="log-status"></div>
+
+        <div class="log-actions">
+          <button id="log-save-btn" class="arc-btn log-primary-btn" type="button" title="Сохранить полный отчёт в .txt файл, чтобы отправить другу/разработчику">
+            <svg class="px-svg" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <rect x="5" y="1" width="2" height="6" />
+              <rect x="3" y="5" width="6" height="2" />
+              <rect x="2" y="9" width="8" height="2" />
+            </svg>
+            <span>СОХРАНИТЬ .TXT</span>
+          </button>
+          <button id="log-copy-btn" class="arc-btn log-sec-btn" type="button" title="Скопировать текст лога в буфер обмена">КОПИЯ</button>
+          <button id="log-refresh-btn" class="arc-btn log-sec-btn" type="button" title="Обновить записи">ОБНОВ</button>
+          <button id="log-clear-btn" class="arc-btn log-sec-btn is-danger" type="button" title="Очистить журнал">СБРОС</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Explanatory 16-Bit Trace-Cleaner Mode Picker Modal -->
+    <div id="clean-modal" class="log-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="clean-modal-title">
+      <div class="clean-card px-notched">
+        <div class="log-hdr">
+          <div class="log-title-wrap">
+            <span id="clean-modal-title" class="log-title">РЕЖИМ ОЧИСТКИ СЛЕДОВ</span>
+            <span class="clean-hdr-note">Настройки MCP и локальные чаты сохраняются в обоих режимах</span>
+          </div>
+          <button id="clean-close-btn" class="log-icon-btn" type="button" title="Отмена">✕</button>
+        </div>
+
+        <div class="clean-options">
+          <button id="clean-soft-btn" class="clean-opt is-soft" type="button">
+            <div class="clean-opt-top">
+              <span class="clean-opt-title">1. Мягкая чистка хвостов</span>
+              <span class="clean-opt-tag is-rec">Тот же аккаунт</span>
+            </div>
+            <p class="clean-opt-desc">
+              Удаляет только опасные хвосты: старые логи, неотправленные отчёты телеметрии (<code>Sentry</code> / <code>Crashpad</code>, где мог остаться домашний IP) и сетевой кэш.
+              <strong>Из аккаунта НЕ выкидывает</strong>, все чаты, сессии Code/Cowork и движок остаются на месте. Выбирай, если просто сменил прокси/VLESS или случайно открыл Клода без VPN.
+            </p>
+          </button>
+
+          <button id="clean-full-btn" class="clean-opt is-full" type="button">
+            <div class="clean-opt-top">
+              <span class="clean-opt-title">2. Полный сброс ID устройства</span>
+              <span class="clean-opt-tag is-warn">Новый аккаунт</span>
+            </div>
+            <p class="clean-opt-desc">
+              Дополнительно стирает аппаратный отпечаток установки (<code>ant-did</code>, <code>userID</code>), куки входа и куки прокси-браузера, чтобы компьютер выглядел для Anthropic как совершенно новое устройство.
+              <strong>Потребуется заново войти в аккаунт</strong> (но локальные переписки Code, движок и MCP не удаляются). Выбирай перед входом в другой аккаунт или после бана.
+            </p>
+          </button>
+        </div>
+
+        <button id="clean-skip-btn" class="arc-btn clean-skip-btn" type="button">
+          ОСТАВИТЬ ВСЁ КАК ЕСТЬ (НЕ ЧИСТИТЬ)
         </button>
       </div>
-      <div id="proxy-feedback" class="proxy-feedback" aria-live="polite"></div>
-
-      <button id="billing-btn" class="billing-btn" type="button">
-        <svg class="billing-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <rect x="2.2" y="4.2" width="15.6" height="11.6" rx="2.4" stroke="currentColor" stroke-width="1.5" />
-          <path d="M2.6 8.2H17.4" stroke="currentColor" stroke-width="1.5" />
-          <path d="M5.4 12.2H9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-        </svg>
-        <span id="billing-btn-label">Аккаунт и подписка (прокси-браузер)</span>
-      </button>
-    </section>
-
-    <!-- Quiet footer: Shield, Clean traces, Update Claude with live badge -->
-    <footer class="footer">
-      <button id="fw-btn" class="fw-link" type="button" title="Управление блокировкой домашнего интернета и hosts-щитом">
-        <svg class="fw-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M10 2.2L16.2 4.6V9.7C16.2 13.7 13.6 16.9 10 18C6.4 16.9 3.8 13.7 3.8 9.7V4.6L10 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-          <path d="M7.3 10.1L9.2 12L13 8.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        <span id="fw-text">Щит: ...</span>
-      </button>
-
-      <button id="clean-btn" class="fw-link" type="button" title="Очистить старые следы и ID устройства (сохранив MCP)">
-        <svg class="fw-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M14.5 3.5L10 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-          <path d="M6.2 10.5L13.2 13.5L11 17L4.8 13.8L6.2 10.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-        </svg>
-        <span>Сброс следов</span>
-      </button>
-
-      <button id="reinstall-btn" class="fw-link" type="button" title="Проверить и установить свежую версию Claude через туннель">
-        <svg class="fw-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M10 3.5V12.5M10 12.5L6.8 9.3M10 12.5L13.2 9.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M4.5 15.8H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-        </svg>
-        <span id="reinstall-label">Обновить Claude</span>
-        <span id="update-dot" class="update-dot is-hidden" title="Доступно обновление Claude!"></span>
-      </button>
-    </footer>
+    </div>
   </main>
 
   <script src="mascot.js"></script>
